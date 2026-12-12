@@ -78,6 +78,33 @@ Future<void> _tapText(WidgetTester tester, String text) async {
 }
 
 void main() {
+  testWidgets('建桥切换为本机课表，不显示密码或记住账号，切回青果恢复', (tester) async {
+    final memory = _Memory();
+    final schools = EduSchools(memory: memory, builtins: builtinSchools, bindingCount: (_) async => 0);
+    await schools.load();
+    await _pumpLogin(tester, schools);
+    await _tapText(tester, '山东现代学院');
+    await tester.enterText(find.byType(TextField).first, 'SJQU');
+    await tester.pumpAndSettle();
+    await _tapText(tester, '上海建桥学院');
+    expect(memory.state.lastSelectedSchoolId, builtinGenchSchool.id);
+    expect(find.text('登录建桥工作台并同步'), findsOneWidget);
+    expect(find.text('进入本机课表'), findsOneWidget);
+    expect(find.text('密码'), findsNothing);
+    expect(find.text('记住账号'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('agree-terms')));
+    await tester.pump();
+    await _tapText(tester, '登录建桥工作台并同步');
+    expect(find.text('my.gench.edu.cn'), findsOneWidget);
+    expect(find.text('eams.gench.edu.cn'), findsNothing);
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LoginPage), findsOneWidget);
+    await _tapText(tester, '上海建桥学院');
+    await _tapText(tester, '山东现代学院');
+    expect(find.text('密码'), findsOneWidget);
+  });
+
   testWidgets('登录页最上面是学校，默认内置；添加学校时原地报错，加好后选中并记住，登录带上所选学校', (tester) async {
     final memory = _Memory();
     final schools = await _schools(memory);

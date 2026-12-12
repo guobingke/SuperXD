@@ -7,6 +7,7 @@ import 'package:sqflite/sqflite.dart';
 
 import 'package:superxd/gateway/edu_auth.dart';
 import 'package:superxd/gateway/edu_errors.dart';
+import 'package:superxd/gateway/gench_grade_snapshot.dart';
 import 'package:superxd/domain/edu_adapter.dart';
 import 'package:superxd/edu/edu_adapters.dart';
 import 'package:superxd/edu/script_adapter.dart';
@@ -18,6 +19,7 @@ import 'package:superxd/domain/schedule_store.dart';
 import 'package:superxd/domain/sync_record.dart';
 import 'package:superxd/domain/period_spans.dart';
 import 'package:superxd/domain/schedule_edit.dart';
+import 'package:superxd/domain/gench_schedule.dart';
 import 'package:superxd/domain/grades.dart' as grades;
 import 'package:superxd/domain/campus_log.dart';
 import 'package:superxd/domain/gateway_code.dart';
@@ -42,6 +44,8 @@ class EduCampusGateway implements CampusGateway, WarmCampusGateway {
   final _bellsCache = <String, BellsView>{};
   final _gradesCache = <String, ({GradesView view, String fetchedAt})>{};
   final _gradeYearCache = <String, List<GradeTermOverview>>{};
+  // 每次发布新账号代次都会创建新网关。课表等本机库写入不影响本次成绩快照。
+  GenchGradeSnapshot _genchGrades = const GenchGradeSnapshot.empty();
   bool _latestSyncCached = false;
   SyncRecord? _latestSyncCache;
   final _reminderSettingCache = <String, ReminderSetting>{};
@@ -91,6 +95,9 @@ class EduCampusGateway implements CampusGateway, WarmCampusGateway {
         if (current != null) readSchedule(ScheduleScope.term(current)),
         if (current != null) readBells(current),
       ]);
+      if (adapter is GenchLocalAdapter && _genchGrades.count == 0) {
+        _genchGrades = await GenchGradeSnapshot.restore(database, adapter.school.origin);
+      }
     } catch (error, stack) {
       campusLog('[EduGateway] action=warm_primary errorType=${error.runtimeType}\n$stack');
     }
@@ -118,12 +125,14 @@ class EduCampusGateway implements CampusGateway, WarmCampusGateway {
 
   @override
   ({GradesView view, String fetchedAt})? peekGrades(TermRef term) {
+    if (adapter is GenchLocalAdapter) return _genchGrades.byTerm[term.key];
     _syncCacheEpoch();
     return _gradesCache[term.key];
   }
 
   @override
   List<GradeTermOverview>? peekGradeYear(String year) {
+    if (adapter is GenchLocalAdapter) return _genchGrades.byYear[year];
     _syncCacheEpoch();
     return _gradeYearCache[year];
   }
@@ -346,14 +355,27 @@ class EduCampusGateway implements CampusGateway, WarmCampusGateway {
     return _ok(view, source: 'edu', fetchedAt: fetchedAt);
   });
 
+  List<TermRef> get genchGradeTerms => _genchGrades.terms;
+
+  Future<GatewayResult<int>> importGenchGrades(List<GradesView> views) => _guard(() async {
+    if (adapter is! GenchLocalAdapter) return _sessionChanged();
+    final fetchedAt = _stamp();
+    final next = GenchGradeSnapshot.from(views, fetchedAt);
+    final session = await _readSessionCached();
+    if (session?.loginId != '建桥本机课表') {
+      await database.replaceGenchGrades(next.batch(adapter.school.origin, session), fetchedAt);
+    }
+    _genchGrades = next;
+    return _ok(next.count, source: 'local', fetchedAt: fetchedAt);
+  });
+
   @override
   Future<GatewayResult<GradesView>> readGrades(TermRef term) => _guard(() async {
-    _syncCacheEpoch();
-    if (_gradesCache[term.key] case final cached?) return _ok(cached.view, source: 'local', fetchedAt: cached.fetchedAt);
-    final row = await database.gradesRow(term);
+    if (peekGrades(term) case final cached?) return _ok(cached.view, source: 'local', fetchedAt: cached.fetchedAt);
+    final row = adapter is GenchLocalAdapter ? null : await database.gradesRow(term);
     if (row == null) {
       final empty = GradesView(empty: true, cached: false, message: '尚未同步此学期', term: term, student: const SessionView(loginId: '', name: '', className: ''), summary: null, effective: const [], original: const []);
-      if (_cachedWriteRevision == database.writeRevision) _gradesCache[term.key] = (view: empty, fetchedAt: '');
+      if (adapter is! GenchLocalAdapter && _cachedWriteRevision == database.writeRevision) _gradesCache[term.key] = (view: empty, fetchedAt: '');
       return _ok(empty, source: 'local', fetchedAt: '');
     }
     final view = grades.gradesFromJson(grades.decodeGradeJson(row['payload_json'] as String), term);
@@ -366,6 +388,7 @@ class EduCampusGateway implements CampusGateway, WarmCampusGateway {
 
   @override
   Future<GatewayResult<List<GradeTermOverview>>> readGradeYear(String year) => _guard(() async {
+    if (adapter is GenchLocalAdapter) return _ok(_genchGrades.byYear[year] ?? const [], source: 'local', fetchedAt: _stamp());
     _syncCacheEpoch();
     if (_gradeYearCache[year] case final cached?) return _ok(cached, source: 'local', fetchedAt: _stamp());
     final rows = await database.gradeYearRows(year);
@@ -500,6 +523,17 @@ class EduCampusGateway implements CampusGateway, WarmCampusGateway {
       return _fail(GatewayCode.invalidDate, error.message);
     }
   }
+
+  Future<GatewayResult<RevisionView>> importGench(GenchSchedule pack, {required String? expectedRevisionId, List<GradesView>? gradeViews}) => _guard(() async {
+    if (adapter is! GenchLocalAdapter) return _sessionChanged();
+    final now = _stamp();
+    final next = gradeViews == null ? null : GenchGradeSnapshot.from(gradeViews, now);
+    final batch = next?.batch(adapter.school.origin, await _readSessionCached());
+    final row = await database.saveSchedule(pack.term, pack.courses, '导入建桥课表', expectedRevisionId: expectedRevisionId,
+        now: now, calendar: (start: pack.start, bells: pack.bells), genchGrades: batch);
+    if (next != null) _genchGrades = next;
+    return _ok(_revision(row), source: 'local', fetchedAt: row.createdAt);
+  });
 
   @override
   Future<GatewayResult<RevisionView>> saveScheduleRevision(TermRef term, List<CourseRecord> courses, String summary, {required String? expectedRevisionId}) => _guard(() async {

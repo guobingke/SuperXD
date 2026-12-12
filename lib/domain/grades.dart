@@ -151,7 +151,7 @@ GradesView gradesFromJson(Map<String, Object?> json, TermRef term) {
     throw const GradeDataException('成绩汇总格式异常');
   }
   final scope = json['summaryScope'] ?? 'unknown';
-  if (scope != 'term' && scope != 'unknown') {
+  if (scope != 'term' && scope != 'overall' && scope != 'unknown') {
     throw const GradeDataException('成绩汇总范围异常');
   }
   return GradesView(
@@ -213,7 +213,7 @@ GradeTermOverview gradeOverviewFromJson(
       effective > gradeRowsLimit ||
       original < 0 ||
       original > gradeRowsLimit ||
-      (scope != 'term' && scope != 'unknown')) {
+      (scope != 'term' && scope != 'overall' && scope != 'unknown')) {
     throw const GradeDataException('学年摘要格式异常');
   }
   return GradeTermOverview(

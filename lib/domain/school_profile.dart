@@ -63,6 +63,8 @@ class EduSystemInfo {
   final String addressExample;
 }
 
+const genchAdapterId = 'builtin.gench-local';
+
 const builtinEduSystems = [
   EduSystemInfo(
     adapterId: 'builtin.kingo',
@@ -70,6 +72,13 @@ const builtinEduSystems = [
     fullName: '青果教务（Kingo）',
     supportsCustomAddress: true,
     addressExample: 'https://jw.example.edu',
+  ),
+  EduSystemInfo(
+    adapterId: genchAdapterId,
+    displayName: '建桥教务网页同步',
+    fullName: '建桥教务（EAMS 课表与成绩）',
+    supportsCustomAddress: false,
+    addressExample: '',
   ),
 ];
 

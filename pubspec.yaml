@@ -92,6 +92,7 @@ dependencies:
   file_selector: ^1.1.0
 
 dev_dependencies:
+  webview_flutter_platform_interface: ^2.15.1
   flutter_test:
     sdk: flutter
 
@@ -146,6 +147,9 @@ flutter:
     - shaders/campus_fog_blit.frag
 
   assets:
+    - tool/gench_portal.js
+    - tool/gench_grades.js
+    - tool/gench_import.html
     - LICENSE
     - assets/fonts/LICENSE.txt
     - assets/fonts/noto_serif_sc_license.txt

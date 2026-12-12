@@ -39,6 +39,7 @@ import 'package:superxd/page/live_clock.dart';
 import 'package:superxd/page/sync_merge_page.dart';
 import 'package:superxd/page/sync_selection_dialog.dart';
 import 'package:superxd/page/term_start_dialog.dart';
+import 'package:superxd/page/gench_import_page.dart';
 import 'package:superxd/theme/glass_panel.dart';
 import 'package:superxd/domain/campus_log.dart';
 import 'package:superxd/domain/gateway_code.dart';
@@ -618,10 +619,16 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
     if (saved != null && mounted) await _refresh();
   }
 
+  bool get _gench => genchAccount(widget.gateway) != null;
+
   Future<void> _chooseSync({String? initialYear}) async {
     if (_syncing || _choosing) return;
     _choosing = true;
     try {
+      if (genchAccount(widget.gateway) case final account?) {
+        if (await syncGench(context, account) && mounted) await _refresh();
+        return;
+      }
       final selected = await chooseSyncSelection(context, widget.gateway, initialYear: initialYear);
       if (selected != null && mounted) await _sync(selected);
     } finally {
@@ -715,9 +722,9 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('尚未同步课表'),
+            Text(_gench ? '尚未导入课表' : '尚未同步课表'),
             const SizedBox(height: 12),
-            FilledButton.icon(style: campusProminent, onPressed: _syncing || _choosing ? null : _chooseSync, icon: const CampusIcon(CampusIcons.sync), label: const Text('同步课表')),
+            FilledButton.icon(style: campusProminent, onPressed: _syncing || _choosing ? null : _chooseSync, icon: const CampusIcon(CampusIcons.sync), label: Text(_gench ? '登录建桥工作台并同步' : '同步课表')),
           ],
         ),
       );
@@ -910,7 +917,7 @@ class _TodayPageState extends State<TodayPage> with WidgetsBindingObserver {
             ),
           ),
           const SizedBox(width: 8),
-          CampusGlassCircleButton(label: _syncing ? '同步中' : '同步', size: 44, onPressed: _syncing || _choosing ? null : _chooseSync, icon: const CampusIcon(CampusIcons.sync, size: 20)),
+          CampusGlassCircleButton(label: _gench ? '同步课表与成绩' : _syncing ? '同步中' : '同步', size: 44, onPressed: _syncing || _choosing ? null : _chooseSync, icon: const CampusIcon(CampusIcons.sync, size: 20)),
         ]);
       })),
     ));

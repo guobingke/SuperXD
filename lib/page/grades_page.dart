@@ -18,6 +18,7 @@ import 'package:superxd/domain/campus_clock.dart';
 import 'package:superxd/domain/grades.dart' as grades;
 import 'package:superxd/domain/schedule_store.dart';
 import 'package:superxd/page/campus_sync_dialogs.dart';
+import 'package:superxd/page/gench_import_page.dart';
 import 'package:superxd/page/sync_selection_dialog.dart';
 import 'package:superxd/theme/campus_theme.dart';
 import 'package:superxd/theme/glass_panel.dart';
@@ -58,6 +59,7 @@ class _GradesPageState extends State<GradesPage> with SingleTickerProviderStateM
   final _search = TextEditingController();
   final _visibleRows = ValueNotifier<List<GradeCourse>>(const []);
   late final _syncService = CampusSync(widget.gateway);
+  bool get _gench => genchAccount(widget.gateway) != null;
   List<TermRef> _terms = [];
   TermRef? _term;
   String _year = '';
@@ -151,7 +153,7 @@ class _GradesPageState extends State<GradesPage> with SingleTickerProviderStateM
     final memory = widget.memory;
     if (memory == null || !memory.initialized) return;
     _yearMode = memory.yearMode;
-    _original = memory.original;
+    _original = !_gench && memory.original;
     _filter = memory.filter;
     _sort = memory.sort;
     if (memory.query.isNotEmpty) _search.text = memory.query;
@@ -181,6 +183,8 @@ class _GradesPageState extends State<GradesPage> with SingleTickerProviderStateM
   }
 
   void _hydrateWarm() {
+    // 建桥课表的学期与成绩已公布的学期是两份独立列表。
+    if (_gench) return;
     final terms = widget.gateway.peekTerms();
     if (terms == null) return;
     _terms = terms;
@@ -220,7 +224,7 @@ class _GradesPageState extends State<GradesPage> with SingleTickerProviderStateM
       });
     }
     try {
-      final result = await widget.gateway.listTerms();
+      final result = await (genchAccount(widget.gateway)?.listGenchGradeTerms() ?? widget.gateway.listTerms());
       if (!_active || request != _generation) return;
       if (!result.ok) {
         setState(() {
@@ -234,7 +238,8 @@ class _GradesPageState extends State<GradesPage> with SingleTickerProviderStateM
       _term =
           _terms.where((term) => term.key == preferredKey).firstOrNull ??
           _terms.firstOrNull;
-      if (_year.isEmpty || !_terms.any((term) => term.xn == _year)) {
+      if (_gench && _yearMode && _year.isEmpty) _year = widget.memory?.year ?? '';
+      if ((_gench && !_yearMode) || _year.isEmpty || !_terms.any((term) => term.xn == _year)) {
         _year = _term?.xn ?? '';
       }
       if (_term == null) {
@@ -337,6 +342,16 @@ class _GradesPageState extends State<GradesPage> with SingleTickerProviderStateM
     if (_syncing || _choosing) return;
     _choosing = true;
     try {
+      final account = genchAccount(widget.gateway);
+      if (account != null) {
+        setState(() {
+          _syncing = true;
+          _error = null;
+          _syncProgress = const CampusSyncProgress('正在同步建桥成绩');
+        });
+        if (await syncGenchGrades(context, account) && _active) await _loadTerms();
+        return;
+      }
       // [人工决策-2026-09-25 01:48:56] 成绩专页默认所选学年且只同步成绩；仍由用户确认学年，不自动联网或扩展同步项。
       final selection = await chooseSyncSelection(
         context,
@@ -413,14 +428,16 @@ class _GradesPageState extends State<GradesPage> with SingleTickerProviderStateM
                 CampusFieldTable(rows: [
                   ('课程代码', course.courseCode.isEmpty ? '教务未提供' : course.courseCode),
                   ('学分', grades.gradeText(course.credit)),
-                  if (!_original) ('已获学分', grades.gradeText(course.earnedCredit)),
+                  if (!_original && !_gench) ('已获学分', grades.gradeText(course.earnedCredit)),
                   if (!_original) ('绩点', grades.gradeText(course.gradePoint)),
                   for (final entry in course.attributes.entries) (entry.key, entry.value),
                 ]),
-                Divider(height: 24, color: palette.outlineSubtle.withValues(alpha: .6)),
-                Text('原始成绩', style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: CampusGap.tight),
-                if (originals.isEmpty) Text('教务没给能按课程代码对上的原始记录', style: secondary),
+                if (!_gench) ...[
+                  Divider(height: 24, color: palette.outlineSubtle.withValues(alpha: .6)),
+                  Text('原始成绩', style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: CampusGap.tight),
+                  if (originals.isEmpty) Text('教务没给能按课程代码对上的原始记录', style: secondary),
+                ],
                 for (final (index, original) in originals.indexed) ...[
                   if (originals.length > 1) Padding(padding: const EdgeInsets.only(top: 6), child: Text('第 ${index + 1} 条', style: secondary)),
                   CampusFieldTable(rows: [
@@ -498,7 +515,7 @@ class _GradesPageState extends State<GradesPage> with SingleTickerProviderStateM
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 6, 8, 4),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-              group('成绩', [
+              if (!_gench) group('成绩', [
                 CampusGlassChip(label: '有效成绩', selected: !_original, onSelected: (_) => choose(() => _original = false)),
                 CampusGlassChip(label: '原始成绩', selected: _original, onSelected: (_) => choose(() => _original = true)),
               ]),
@@ -739,6 +756,7 @@ class _GradesPageState extends State<GradesPage> with SingleTickerProviderStateM
                 '${formatCampusRelative(overview.fetchedAt!)} 同步',
               ),
             if (overview.cached &&
+                overview.summaryScope != 'overall' &&
                 overview.error == null &&
                 !overview.empty) ...[
               const SizedBox(height: 12),
@@ -754,6 +772,11 @@ class _GradesPageState extends State<GradesPage> with SingleTickerProviderStateM
         ),
       ),
     );
+
+  Widget _overall(GradeSummary? summary) => _panel(child: Row(children: [
+    Expanded(child: Text('总平均绩点', style: Theme.of(context).textTheme.titleMedium)),
+    Flexible(child: Text(grades.gradeText(summary?.gpa, missing: '—'), style: Theme.of(context).textTheme.headlineMedium)),
+  ]));
 
   // 学期详情：学期名与同步时刻、教务汇总、汇总明细与筛选行（成绩列表另在下面一个 sliver 里）。
   List<Widget> _termContent() => [
@@ -774,12 +797,10 @@ class _GradesPageState extends State<GradesPage> with SingleTickerProviderStateM
     else if (_view!.empty)
       _emptyGrades()
     else ...[
-      _panel(
-        child: _summary(
-          _view!.summary,
-          _view!.summaryScope,
-        ),
-      ),
+      if (_view!.summaryScope == 'overall')
+        _overall(_view!.summary)
+      else
+        _panel(child: _summary(_view!.summary, _view!.summaryScope)),
       if (_view!.summaries.isNotEmpty)
         ExpansionTile(
           onExpansionChanged: (expanded) => setState(() => _summaryExpanded = expanded),
@@ -890,11 +911,14 @@ class _GradesPageState extends State<GradesPage> with SingleTickerProviderStateM
                               child: const Text('登录教务后重试（本地成绩保留）'),
                             ),
                           if (!_loading && _terms.isEmpty)
-                            _panel(child: const Text('还没有学期，点「同步」获取')),
+                            _panel(child: Text(_gench
+                              ? '点右上角「同步」刷新已公布的成绩，按学号保存在本机。若使用离线课表，请先在「今天」同步课表与成绩。'
+                              : '还没有学期，点「同步」获取')),
                           if (_yearMode && (_hasVisibleData || !_loading)) ...[
                             const SizedBox(height: 12),
                             // [人工决策-2026-09-25 01:48:56] 学年只并列教务学期汇总，不平均绩点、不累加来源不明的学分。
                             // [人工决策-2026-10-18 16:37:59] 去掉界面上复述这条口径的说明句，行为不变（用户选定删冗长文案）。
+                            if (_overview.firstOrNull?.summaryScope == 'overall') _overall(_overview.first.summary),
                             for (final overview in _overview) _overviewPanel(overview),
                           ],
                           if (!_yearMode && _hasVisibleData) ..._termContent(),

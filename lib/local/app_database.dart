@@ -6,10 +6,16 @@ import 'package:superxd/domain/account.dart';
 import 'package:superxd/domain/auto_sync.dart';
 import 'package:superxd/domain/campus_gateway.dart';
 import 'package:superxd/domain/compact_storage.dart';
+import 'package:superxd/domain/grades.dart' show GradeDataException, gradePayloadLimit;
 import 'package:superxd/local/legacy_import.dart';
 import 'package:superxd/domain/schedule_store.dart';
 import 'package:superxd/domain/schedule_edit.dart';
 import 'package:superxd/domain/sync_record.dart';
+
+typedef GenchGradeBatch = ({
+  AccountIdentity owner,
+  List<({TermRef term, String payload, String summary})> rows,
+});
 
 class SavedSession {
   const SavedSession({
@@ -533,13 +539,35 @@ ON CONFLICT(xn, xq) DO UPDATE SET
   }
 
   // 所有写入的读取、冲突判断、快照和head更新均在同一事务内，不能仅依赖页面锁。
-  Future<ScheduleRevision> saveSchedule(TermRef term, List<CourseRecord> courses, String summary, {required String? expectedRevisionId, required String now}) => _db.transaction((transaction) async {
+  Future<ScheduleRevision> saveSchedule(TermRef term, List<CourseRecord> courses, String summary, {
+    required String? expectedRevisionId, required String now, ({String start, List<BellPeriod> bells})? calendar,
+    GenchGradeBatch? genchGrades,
+  }) => _db.transaction((transaction) async {
     final store = await _loadTermStore(transaction, term);
     if (store.head(term)?.id != expectedRevisionId) throw const RevisionConflict();
     final normalized = normalizeSchedule(courses);
     validateSchedule(normalized);
     final row = store.edit(term, normalized, summary, now);
-    return row.id == expectedRevisionId ? row : await _insertRevision(transaction, row);
+    // 首次导入也要建立当前学期。课表、开学日和作息在同一事务里生效。
+    if (calendar != null) {
+      store.setTermStart(term, calendar.start);
+      await transaction.update('term', {'is_current': 0}, where: 'is_current = 1');
+      await transaction.rawInsert('''
+INSERT INTO term (xn, xq, label, is_current, start_date) VALUES (?, ?, ?, 1, ?)
+ON CONFLICT(xn, xq) DO UPDATE SET label = excluded.label, is_current = 1, start_date = excluded.start_date
+''', [term.xn, term.xq, term.label, calendar.start]);
+      await transaction.insert('bells_cache', {
+        'xn': term.xn, 'xq': term.xq, 'fetched_at': now, 'empty': 0, 'message': '',
+        'periods_json': encodeCompactText(jsonEncode([
+          for (final p in calendar.bells)
+            {'period': p.period, 'dayPart': p.dayPart, 'dayPartCode': p.dayPartCode, 'start': p.start, 'end': p.end},
+        ])),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+    final saved = row.id == expectedRevisionId ? row : await _insertRevision(transaction, row);
+    // 成绩与课表同一批提交。课表未变时仍需接收新公布的成绩。
+    if (genchGrades != null) await _replaceGenchGrades(transaction, genchGrades, now, requireAllTerms: true);
+    return saved;
   }).whenComplete(() => _writeRevision++);
 
   Future<ScheduleRevision> syncSchedule(TermRef term, List<CourseRecord> courses, {required bool confirm, String? expectedRevisionId, required String now}) => _db.transaction((transaction) async {
@@ -807,6 +835,55 @@ ON CONFLICT(xn, xq) DO UPDATE SET revision_id = excluded.revision_id
       'payload_json': decodeCompactText(row['payload_json']),
       'summary_json': decodeCompactTextOrNull(row['summary_json']),
     };
+  }
+
+  // 旧共享库不具备成绩归属。即使账号切换与写入交错，也必须同时匹配库所有者和当前会话。
+  Future<void> _requireGradeOwner(DatabaseExecutor db, AccountIdentity owner) async {
+    if (!RegExp(r'^[0-9]{6,16}$').hasMatch(owner.loginId)) throw StateError('需要个人账号');
+    final rows = await db.rawQuery('''
+SELECT 1 FROM account_owner o JOIN session s ON s.id = o.id AND s.login_id = o.login_id
+WHERE o.id = 1 AND o.source = ? AND o.login_id = ?
+''', [owner.source, owner.loginId]);
+    if (rows.isEmpty) throw StateError('成绩与本机账号不匹配');
+  }
+
+  Future<List<({TermRef term, String payload, String fetchedAt})>> genchGradeRows(AccountIdentity owner) async {
+    await _requireGradeOwner(_db, owner);
+    final rows = await _db.query('grades_cache', columns: ['xn', 'xq', 'payload_json', 'fetched_at'], limit: 33);
+    return [
+      for (final row in rows)
+        (term: TermRef(xn: row['xn'] as String, xq: row['xq'] as String),
+         payload: decodeCompactText(row['payload_json'], maxExpandedBytes: gradePayloadLimit), fetchedAt: row['fetched_at'] as String),
+    ];
+  }
+
+  Future<void> replaceGenchGrades(GenchGradeBatch batch, String fetchedAt) async {
+    await _db.transaction((tx) => _replaceGenchGrades(tx, batch, fetchedAt));
+    _writeRevision++;
+  }
+
+  Future<void> _replaceGenchGrades(Transaction tx, GenchGradeBatch batch, String fetchedAt, {bool requireAllTerms = false}) async {
+    if (batch.rows.isEmpty || batch.rows.length > 32) throw ArgumentError('请核对成绩单学期数量');
+    await _requireGradeOwner(tx, batch.owner);
+    // 只有成绩页明确确认过整份替换。联合同步需在事务内核对旧学期，不能仅比较数量。
+    if (requireAllTerms) {
+      final incoming = {for (final row in batch.rows) (row.term.xn, row.term.xq)};
+      final previous = await tx.query('grades_cache', columns: ['xn', 'xq'], limit: 33);
+      if (previous.any((row) => !incoming.contains((row['xn'], row['xq'])))) {
+        throw const GradeDataException('成绩单学期不全，请重试或在成绩页单独刷新');
+      }
+    }
+    // 全部学期来自同一张成绩单，不插入 term，不改变今天页的当前学期。
+    await tx.delete('grades_cache');
+    for (final row in batch.rows) {
+      await tx.insert('grades_cache', {
+        'xn': row.term.xn,
+        'xq': row.term.xq,
+        'fetched_at': fetchedAt,
+        'payload_json': encodeCompactText(row.payload),
+        'summary_json': encodeCompactText(row.summary),
+      });
+    }
   }
 
   Future<List<Map<String, Object?>>> gradeYearRows(String year) async {

@@ -10,7 +10,7 @@ typedef EduAdapterFactory = EduAdapter Function(SchoolProfile school);
 
 class EduAdapters {
   const EduAdapters({
-    this.schools = const [builtinKingoSchool],
+    this.schools = builtinSchools,
     this.knownSchools = const [],
     this.factories = const {},
   });
@@ -25,6 +25,10 @@ class EduAdapters {
         : schools.where((value) => value.id == binding.schoolId && value.adapterId == binding.adapterId).firstOrNull;
     final selected = school?.withOrigin(source ?? school.origin);
     if (selected != null) {
+      if (selected.adapterId == genchAdapterId && selected.id == builtinGenchSchool.id &&
+          selected.origin == builtinGenchSchool.origin) {
+        return GenchLocalAdapter();
+      }
       final custom = factories[selected.adapterId];
       final adapter = custom?.call(selected) ?? (selected.adapterId == 'builtin.kingo' ? KingoAdapter(school: selected) : null);
       if (adapter != null) {
@@ -36,7 +40,7 @@ class EduAdapters {
         (binding == null
             ? knownSchools.where((value) => value.id == schoolId).firstOrNull
             : knownSchools.where((value) => value.id == binding.schoolId && value.adapterId == binding.adapterId).firstOrNull);
-    return _UnavailableAdapter(
+    return _OfflineAdapter(
       known?.withOrigin(source ?? known.origin) ??
           SchoolProfile(id: binding?.schoolId ?? schoolId ?? '', name: '', adapterId: binding?.adapterId ?? '', origin: source ?? ''),
       binding?.adapterVersion ?? '',
@@ -45,8 +49,8 @@ class EduAdapters {
 }
 
 // 适配缺失仍恢复本地会话；只有访问协议的方法报不可用，不清账号。
-class _UnavailableAdapter implements EduAdapter {
-  _UnavailableAdapter(this.school, this.version);
+class _OfflineAdapter implements EduAdapter {
+  _OfflineAdapter(this.school, this.version);
   @override
   final SchoolProfile school;
   @override
@@ -85,4 +89,11 @@ class _UnavailableAdapter implements EduAdapter {
   Future<EduGrades> fetchGrades(EduTerm term) async => _fail();
   @override
   Future<EduBells> fetchBells(EduTerm term) async => _fail();
+}
+
+// 只提供本机命名空间。没有密码登录、后台查询或教务会话。
+final class GenchLocalAdapter extends _OfflineAdapter {
+  GenchLocalAdapter() : super(builtinGenchSchool, '1');
+  @override
+  Set<EduCapability> get capabilities => const {};
 }

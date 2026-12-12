@@ -213,7 +213,7 @@ Future<EduSchools> openEduSchools(
   final memory = await FileEduSchoolMemory.open(File(path.join(support.path, 'edu_schools.json')));
   final schools = EduSchools(
     memory: memory,
-    builtins: const [builtinKingoSchool],
+    builtins: builtinSchools,
     bindingCount: accounts.bindingCountForSchool,
     mutationLock: lock,
     plugins: plugins,

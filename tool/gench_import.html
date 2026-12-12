@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>建桥课表转换 · SuperXD</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #f2f5fa; color: #182843; font: 16px/1.65 system-ui, sans-serif }
+  main { width: min(700px, 92%); margin: 5vh auto }
+  header, .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+  header { color: #2151ba; font-size: 14px; font-weight: 600 }
+  h1 { font-size: clamp(24px, 4vw, 32px); margin: 18px 0 8px }
+  p { margin: 8px 0 16px; color: #485c76 }
+  section { padding: clamp(16px, 4vw, 30px); background: white; border: 1px solid #dfe5ee; border-radius: 18px }
+  label { font-weight: 600 }
+  textarea, input, button { font: inherit; color: inherit; border-radius: 10px; padding: 9px 14px; border: 1px solid #c7d2e3 }
+  textarea { display: block; margin: 10px 0; width: 100%; font: 14px/1.6 monospace; resize: vertical }
+  #paste { background: #f3f7ff; border: 2px dashed #8aa7da; padding: 20px 12px; text-align: center; resize: none }
+  #paste::placeholder { color: #345899 }
+  #status { margin: 0 0 18px; font-size: 14px; color: #18664f }
+  #status.error { color: #a32c25 }
+  button { cursor: pointer; background: white; font-weight: 600 }
+  #copy { background: #1b52bd; color: white; border-color: transparent }
+  button:disabled { opacity: .5; cursor: not-allowed }
+  :focus-visible { outline: 3px solid #558af1; outline-offset: 2px }
+  small { color: #56677f; display: block; margin: 10px 0 20px }
+</style>
+</head>
+<body>
+<main>
+  <header><span>SuperXD / 上海建桥学院</span><span>离线转换 · 不上传</span></header>
+  <h1>把建桥课表导入手机</h1>
+  <p>在电脑浏览器打开教务系统「我的课表」，选择<strong>全部周次</strong>。选中整张表格，含节次和星期一至星期日的表头，按 Ctrl+C 复制。</p>
+  <section>
+    <div class="row">
+      <label for="start">第一周的周一</label>
+      <input id="start" type="date" min="2000-01-01" max="2100-12-31" value="2026-09-07" required>
+    </div>
+    <small>预填的是 2026 年秋季学期，请按你的校历修改。</small>
+    <label for="paste">粘贴完整课表</label>
+    <textarea id="paste" rows="2" placeholder="点击这里，按 Ctrl+V 粘贴表格&#10;Mac 请用 ⌘V" spellcheck="false" autocomplete="off"></textarea>
+    <p id="status" role="status">仅处理你粘贴的表格，无需输入账号或密码。</p>
+    <label for="output">手机导入文本</label>
+    <textarea id="output" rows="4" readonly spellcheck="false" autocomplete="off" placeholder="识别成功后，这里会显示 JSON 文本。"></textarea>
+    <small>将文本传到自己的手机，在 SuperXD 的上海建桥学院导入页粘贴。文本含课程和班级信息，请勿公开分享。</small>
+    <div class="row">
+      <button id="clear" type="button">清空</button>
+      <button id="copy" type="button" disabled>复制导入文本</button>
+    </div>
+  </section>
+</main>
+<script>
+// BEGIN GENCH TABLE
+function extractGenchCells(table) {
+  const invalid = '课表行列不完整或存在错位。请连同表头、节次和空白格一起复制。';
+  if (!table || !table.rows || table.rows.length > 128) throw Error(invalid);
+  const rows = Array.from(table.rows);
+
+  // 脱机文档没有排版，innerText 会丢掉 <br> 和分块换行。
+  function cellText(cell) {
+    if (cell.getClientRects().length) {
+      return cell.innerText.split(/\r?\n/).map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+    }
+    const parts = [];
+    function visit(node) {
+      if (node.nodeType === 3) {
+        parts.push(node.nodeValue);
+        return;
+      }
+      if (node.nodeType !== 1 || node.hidden || node.style.display === 'none' ||
+          /^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|IFRAME|OBJECT|SVG)$/i.test(node.tagName)) return;
+      const block = /^(DIV|P|BR|HR|LI|TR|SECTION|ARTICLE|H[1-6])$/.test(node.tagName) ||
+        /^(block|flex|grid)$/.test(node.style.display);
+      if (block) parts.push('\n');
+      for (const child of node.childNodes) visit(child);
+      if (block) parts.push('\n');
+    }
+    visit(cell);
+    return parts.join('').split(/\r?\n/).map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+  }
+
+  function dayOf(cell) {
+    const label = cellText(cell).replace(/\s/g, '');
+    const match = /^(?:星期|周)([一二三四五六日天])$/.exec(label);
+    return match ? '一二三四五六日'.indexOf(match[1].replace('天', '日')) + 1 : 0;
+  }
+  // 浏览器会把畸形跨度默认为 1 或截断，直接使用会把后面的课移到错误星期。
+  function checkSpan(cell) {
+    for (const key of ['rowSpan', 'colSpan']) {
+      const raw = cell.getAttribute(key.toLowerCase());
+      if (raw !== null && (!/^\d+$/.test(raw.trim()) || Number(raw) !== cell[key])) throw Error(invalid);
+    }
+  }
+  const header = rows.findIndex(row => Array.from(row.cells).filter(dayOf).length >= 7);
+  if (header < 0) throw Error('没有找到星期一至星期日的完整表头。');
+  const days = [];
+  for (const cell of rows[header].cells) {
+    checkSpan(cell);
+    const day = dayOf(cell);
+    if (cell.rowSpan !== 1 || (day && cell.colSpan !== 1) || days.length + cell.colSpan > 16) throw Error(invalid);
+    days.push(...Array(cell.colSpan).fill(day));
+  }
+  const weekdays = days.filter(Boolean);
+  if (weekdays.length !== 7 || new Set(weekdays).size !== 7) throw Error(invalid);
+
+  // 每列记录下一个可放置单元格的行号。跨行课程只取起始格；空白格也要占列。
+  const freeAt = Array(days.length).fill(0);
+  const cells = [];
+  for (let i = header + 1; i < rows.length; i++) {
+    let column = 0;
+    const row = rows[i];
+    for (const cell of row.cells) {
+      checkSpan(cell);
+      while (freeAt[column] > i) column++;
+      const end = column + cell.colSpan;
+      let next = i + cell.rowSpan;
+      if (cell.rowSpan === 0) {
+        while (next < rows.length && rows[next].parentNode === row.parentNode) next++;
+      }
+      if (end > days.length || next > rows.length || rows[next - 1].parentNode !== row.parentNode ||
+          freeAt.slice(column, end).some(index => index > i)) throw Error(invalid);
+      const text = cellText(cell);
+      if (text && days.slice(column, end).some(Boolean)) {
+        if (cell.colSpan !== 1 || text.length > 16384 || cells.length >= 98) throw Error(invalid);
+        cells.push({day: days[column], text});
+      }
+      freeAt.fill(next, column, end);
+      column = end;
+    }
+    if (freeAt.some(index => index <= i)) throw Error(invalid);
+  }
+  if (!cells.length) throw Error('没有读到课程。请确认选中了全部周次和整张课表。');
+  return cells;
+}
+// 校方直达页默认显示全部周次、含实验、星期表头及 14 节。单周视图不能用来覆盖全学期。
+function readGenchTimetable(root) {
+  if (!root || !root.querySelector('#hasExperiment:checked')) return '';
+  const weeks = Array.from(root.querySelectorAll('.selectize-input')).some(control =>
+    control.getClientRects().length && control.innerText.trim() === '全部周次');
+  if (!weeks) return '';
+  const text = root.innerText;
+  const date = text.match(/学期起始日期\s*[:：]\s*(\d{4}-\d{2}-\d{2})/);
+  if (!date) return '';
+  const tables = Array.from(root.querySelectorAll('table')).filter(table =>
+    table.getClientRects().length && !table.querySelector('table') &&
+    table.rows.length === 15 && /星期\s*一/.test(table.innerText));
+  if (tables.length !== 1) return '';
+  const table = tables[0];
+  for (let i = 1; i <= 14; i++) {
+    if (table.rows[i].cells[0]?.innerText.trim() !== String(i)) return '';
+  }
+  let cells;
+  try { cells = extractGenchCells(table); } catch (_) { return ''; }
+  const output = JSON.stringify({start: date[1], cells});
+  return output.length <= 262144 ? output : '';
+}
+// 仅在应用内同步时读取；离线助手的导出文本不含学号。
+function readGenchStudentId(root) {
+  const titles = Array.from(root.querySelectorAll('.eams-page-header .page-header-title'))
+    .filter(title => title.getClientRects().length && title.innerText.trim());
+  if (titles.length !== 1) return '';
+  const match = titles[0].innerText.trim().match(/^[^()（）\n]{1,80}[（(]([0-9]{6,16})[）)]$/);
+  return match ? match[1] : '';
+}
+// END GENCH TABLE
+
+const start = document.querySelector('#start');
+const paste = document.querySelector('#paste');
+const output = document.querySelector('#output');
+const statusLine = document.querySelector('#status');
+const copy = document.querySelector('#copy');
+let cells = [];
+
+function report(message, error = false) {
+  statusLine.textContent = message;
+  statusLine.classList.toggle('error', error);
+}
+
+function clearTable() {
+  cells = [];
+  output.value = paste.value = '';
+  copy.disabled = true;
+}
+
+function convert() {
+  output.value = '';
+  copy.disabled = true;
+  if (!cells.length) return;
+  if (!start.validity.valid || start.valueAsDate?.getUTCDay() !== 1) return report('请选择第一周的周一。', true);
+  const json = JSON.stringify({start: start.value, cells});
+  if (json.length > 256 * 1024) return report('导入文本过长，请检查是否只复制了课表。', true);
+  output.value = json;
+  copy.disabled = false;
+  report('已识别 ' + cells.length + ' 个非空课表格，覆盖 ' + new Set(cells.map(cell => cell.day)).size + ' 个上课日。');
+}
+
+function readTable(html) {
+  if (!html) throw Error('没有收到表格。请从电脑浏览器直接复制，勿使用纯文本粘贴。');
+  if (html.length > 2000000) throw Error('复制的内容过多，请只选择课表。');
+  // 剪贴板只进入分离文档的惰性模板，不把任何节点挂回本页，也不加载图片或框架。
+  const detached = new DOMParser().parseFromString('<template></template>', 'text/html');
+  const template = detached.querySelector('template');
+  template.innerHTML = html;
+  const tables = Array.from(template.content.querySelectorAll('table')).filter(table =>
+    !table.querySelector('table') && /(?:星期|周)\s*[一二三四五六日天]/.test(table.textContent));
+  if (tables.length !== 1) throw Error('请只复制一张课表，包含星期一至星期日的表头。');
+  return extractGenchCells(tables[0]);
+}
+
+paste.addEventListener('paste', event => {
+  event.preventDefault();
+  clearTable();
+  try {
+    cells = readTable(event.clipboardData?.getData('text/html'));
+    convert();
+  } catch (error) {
+    report(error.message, true);
+  }
+});
+paste.addEventListener('beforeinput', event => event.preventDefault());
+start.addEventListener('input', convert);
+document.querySelector('#clear').addEventListener('click', () => {
+  clearTable();
+  report('页面内容已清空。');
+  paste.focus();
+});
+copy.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(output.value);
+    report('已复制。请将导入文本传到自己的手机。');
+  } catch {
+    output.select();
+    report('浏览器未允许自动复制。请按 Ctrl+C 或 ⌘C 复制已选中的文本。', true);
+  }
+});
+</script>
+</body>
+</html>

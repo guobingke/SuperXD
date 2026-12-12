@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 
 import 'package:superxd/domain/edu_adapter.dart';
+import 'package:superxd/edu/edu_adapters.dart';
 import 'package:superxd/gateway/edu_errors.dart';
 import 'package:superxd/domain/campus_gateway.dart';
 import 'package:superxd/local/app_database.dart';
@@ -39,6 +40,18 @@ class EduAuth {
     _busy = false;
     adapter.cancelRequests();
     adapter.clearSession();
+  }
+
+  GatewayResult<LoginView> openGench({String? studentId}) {
+    if (adapter is! GenchLocalAdapter) return _fail(GatewayCode.adapterUnavailable, '建桥课表不可用');
+    if (studentId != null && !RegExp(r'^[0-9]{6,16}$').hasMatch(studentId)) {
+      return _fail(GatewayCode.accountMismatch, '未核实建桥学号，请重新同步');
+    }
+    final id = studentId ?? '建桥本机课表';
+    _session = SavedSession(loginId: id, displayName: '', className: '', cookieJson: '{}', savedAt: _stamp());
+    _authenticated = EduLogin(loginId: id);
+    return GatewayResult(ok: true, source: 'local', fetchedAt: _session!.savedAt,
+      data: LoginView(session: SessionView(loginId: id, name: '', className: '')));
   }
 
   Future<GatewayResult<LoginView>> login(String account, String password) {

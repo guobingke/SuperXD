@@ -8,6 +8,8 @@ import 'package:superxd/gateway/edu_auth.dart';
 import 'package:superxd/edu/kingo_client.dart';
 import 'package:superxd/gateway/account_access.dart';
 import 'package:superxd/domain/account.dart';
+import 'package:superxd/domain/gench_schedule.dart';
+import 'package:superxd/edu/builtin_schools.dart';
 import 'package:superxd/domain/auto_sync.dart';
 import 'package:superxd/domain/campus_gateway.dart';
 import 'package:superxd/gateway/edu_campus_gateway.dart';
@@ -203,17 +205,29 @@ class AccountGateway extends AccountAccess implements EduSyncLease, WarmCampusGa
     return _login(active.identity.loginId, password, schoolId: schoolId, expected: active);
   }
 
+  @override
+  Future<GatewayResult<LoginView>> openGench({GenchSchedule? pack, String? expectedRevisionId,
+      String? studentId, List<GradesView>? gradeViews, int? expectedGeneration}) {
+    if ((studentId != null && pack == null) || (gradeViews != null && studentId == null)) {
+      return Future.value(_fail(GatewayCode.accountMismatch, '未核实建桥账号，无法保存'));
+    }
+    return _login('', '', schoolId: builtinGenchSchool.id, gench: (
+      pack: pack, expectedRevisionId: expectedRevisionId, studentId: studentId,
+      gradeViews: gradeViews, expectedGeneration: expectedGeneration));
+  }
+
   Future<GatewayResult<LoginView>> _login(
     String account,
     String password, {
     bool? remember,
     String? schoolId,
     _AccountContext? expected,
+    _GenchOpen? gench,
   }) {
     _cancelRecovery();
     return _guard(() async {
       final pending = await _transition.synchronized(() {
-        if (_closed) return null;
+        if (_closed || (gench?.expectedGeneration != null && gench!.expectedGeneration != generation)) return null;
         _cancelPending();
         if (expected != null && !identical(expected, _active)) return null;
         final adapter = _newClient(schoolId: schoolId);
@@ -227,6 +241,7 @@ class AccountGateway extends AccountAccess implements EduSyncLease, WarmCampusGa
           epoch: _attemptEpoch,
           auth: EduAuth(adapter: adapter, now: _now),
           expected: expected?.identity,
+          gench: gench,
           remember: remember,
           credential: remember == true || expected != null
               ? RememberedCredential(account: account, password: password)
@@ -235,8 +250,8 @@ class AccountGateway extends AccountAccess implements EduSyncLease, WarmCampusGa
         _pending = candidate;
         return candidate;
       });
-      if (pending == null) return expected == null ? _loginRequired() : _changed();
-      return _finishLogin(pending, await pending.auth.login(account, password));
+      if (pending == null) return expected == null && gench == null ? _loginRequired() : _changed();
+      return _finishLogin(pending, gench != null ? pending.auth.openGench(studentId: gench.studentId) : await pending.auth.login(account, password));
     });
   }
 
@@ -349,6 +364,19 @@ class AccountGateway extends AccountAccess implements EduSyncLease, WarmCampusGa
       checkAttempt();
       database = sameAccount ? old.gateway.database : await store.openAccount(identity);
       checkAttempt();
+      final schedule = pending.gench?.pack;
+      String? revision;
+      if (schedule != null) {
+        final stored = await database.loadTermStore(schedule.term);
+        checkAttempt();
+        final head = stored.head(schedule.term);
+        revision = head?.id;
+        final changed = head != null && (fingerprint(head.courses) != fingerprint(schedule.courses) ||
+            stored.termStart(schedule.term) != schedule.start);
+        if (revision != pending.gench!.expectedRevisionId && (changed || pending.gench!.expectedRevisionId != null)) {
+          throw GatewayError(code: GatewayCode.revisionConflict, message: '本学期已有不同的课表，替换后可在历史版本恢复。', detail: revision);
+        }
+      }
       previousSession = await database.readSession();
       previousIdentity = await store.currentIdentity();
       previousBinding = await store.bindingOf(identity);
@@ -389,7 +417,14 @@ class AccountGateway extends AccountAccess implements EduSyncLease, WarmCampusGa
       }
       checkAttempt();
       final gateway = EduCampusGateway(database: database, adapter: pending.auth.adapter, now: _now);
+      // 登录发布后会重建整个路由，必须在预热和切换前写入目标库。
+      if (schedule != null) {
+        final saved = await gateway.importGench(schedule, expectedRevisionId: revision, gradeViews: pending.gench!.gradeViews);
+        if (!saved.ok) throw saved.error ?? const GatewayError(code: GatewayCode.localStorageFailed, message: '建桥课表保存失败');
+      }
       await gateway.warmPrimary();
+      // 校方同步事务一经提交不再撤销，但等待期间取消不能再发布新账号。
+      if (pending.gench != null) checkAttempt();
       final rememberedState = switch (pending.remember) {
         final explicit? => explicit,
         null => credentialWritten ? true : null,
@@ -435,6 +470,7 @@ class AccountGateway extends AccountAccess implements EduSyncLease, WarmCampusGa
         if (database != null && !sameAccount) await database.close();
         old?.accepting = true;
       }
+      if (error is GatewayError) return GatewayResult(ok: false, error: error, source: 'local', fetchedAt: _stamp());
       return error is _CancelledAccountSwitch ? _changed() : _fail(GatewayCode.localStorageFailed, '账号切换未完成，请重试');
     } finally {
       _changing = false;
@@ -815,6 +851,29 @@ class AccountGateway extends AccountAccess implements EduSyncLease, WarmCampusGa
   @override
   Future<GatewayResult<List<TermRef>>> listTerms() => _dispatch((gateway) => gateway.listTerms());
   @override
+  Future<GatewayResult<RevisionView>> importGench(GenchSchedule pack, {required String? expectedRevisionId,
+      required int expectedGeneration, String? studentId, List<GradesView>? gradeViews}) {
+    if (generation != expectedGeneration || _active?.gateway.adapter is! GenchLocalAdapter) return Future.value(_changed());
+    // 电脑导入文本无学号，不能写入个人课表。
+    if (_active!.identity.loginId != (studentId ?? '建桥本机课表') || (gradeViews != null && studentId == null)) {
+      return Future.value(_fail(GatewayCode.accountMismatch, '工作台账号与本机不一致，请切换账号后重试'));
+    }
+    return _notifyWrite(_dispatch((gateway) => gateway.importGench(pack, expectedRevisionId: expectedRevisionId, gradeViews: gradeViews)));
+  }
+  @override
+  Future<GatewayResult<int>> importGenchGrades(List<GradesView> views, {required int expectedGeneration, String? studentId}) {
+    if (generation != expectedGeneration || _active?.gateway.adapter is! GenchLocalAdapter) return Future.value(_changed());
+    if (_active!.identity.loginId != (studentId ?? '建桥本机课表')) {
+      return Future.value(_fail(GatewayCode.accountMismatch, '工作台账号与本机不一致，请切换账号后重试'));
+    }
+    return _dispatch((gateway) => gateway.importGenchGrades(views));
+  }
+  @override
+  Future<GatewayResult<List<TermRef>>> listGenchGradeTerms() {
+    if (_active?.gateway.adapter is! GenchLocalAdapter) return Future.value(_changed());
+    return _dispatch((gateway) async => _ok(gateway.genchGradeTerms));
+  }
+  @override
   Future<GatewayResult<List<TermRef>>> syncTerms() => _notifyWrite(_dispatch((gateway) => gateway.syncTerms(), recover: true));
   @override
   Future<GatewayResult<ScheduleView>> syncSchedule(TermRef term) async {
@@ -895,8 +954,12 @@ class _CancelledAccountSwitch implements Exception {
   const _CancelledAccountSwitch();
 }
 
+typedef _GenchOpen = ({GenchSchedule? pack, String? expectedRevisionId, String? studentId,
+  List<GradesView>? gradeViews, int? expectedGeneration});
+
 class _PendingLogin {
-  _PendingLogin({required this.epoch, required this.auth, this.remember, this.credential, this.expected, this.verifyOnly = false});
+  _PendingLogin({required this.epoch, required this.auth, this.remember, this.credential, this.expected, this.verifyOnly = false, this.gench});
+  final _GenchOpen? gench;
   final int epoch;
   final EduAuth auth;
   final bool? remember;

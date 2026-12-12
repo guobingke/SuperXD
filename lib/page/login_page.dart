@@ -17,6 +17,7 @@ import 'package:superxd/domain/school_profile.dart';
 import 'package:superxd/domain/gateway_code.dart';
 import 'package:superxd/page/edu_plugins_page.dart';
 import 'package:superxd/page/school_pages.dart';
+import 'package:superxd/page/gench_import_page.dart';
 import 'package:superxd/application/app_updates.dart';
 import 'package:superxd/domain/painting.dart';
 import 'package:superxd/gateway/account_access.dart';
@@ -135,14 +136,15 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
-  bool get _canLogin => _account.text.trim().isNotEmpty && _password.text.isNotEmpty && _agreed && !_busy;
+  bool get _gench => _school?.profile.adapterId == genchAdapterId;
+  bool get _canLogin => (_gench || (_account.text.trim().isNotEmpty && _password.text.isNotEmpty)) && _agreed && !_busy;
 
   // [人工决策-2026-10-19 17:55:48] 登录按钮常亮（用户选定，同淘宝、支付宝）：没填的项在输入框下原地写明，没勾同意时提示并给同意行衬色，
   // 不再用置灰的按钮让人猜为什么点不了；学号、密码用浮动标签，接系统自动填充，键盘「下一项」「完成」直接登录。
-  void _attempt() {
+  void _attempt({bool offline = false}) {
     if (_busy) return;
     final account = _account.text.trim().isEmpty, password = _password.text.isEmpty;
-    if (account || password) {
+    if (!_gench && (account || password)) {
       setState(() {
         _accountError = account ? '请输入学号' : null;
         _passwordError = password ? '请输入密码' : null;
@@ -159,7 +161,7 @@ class _LoginPageState extends State<LoginPage> {
       });
       return;
     }
-    unawaited(_login());
+    unawaited(_login(offline: offline));
   }
 
   Future<void> _notice(String message) async {
@@ -177,12 +179,17 @@ class _LoginPageState extends State<LoginPage> {
     return agreed && mounted && _generation == widget.gateway.generation && _school?.profile.id == school.profile.id;
   }
 
-  Future<void> _login() async {
+  Future<void> _login({required bool offline}) async {
     if (!_canLogin) return;
     setState(() => _busy = true);
     _attemptStarted = true;
     final account = _account.text.trim(), password = _password.text, school = _school;
     try {
+      if (_gench) {
+        final result = await (offline ? widget.gateway.openGench() : loginGench(context, widget.gateway));
+        if (mounted && result != null && !result.ok) await _notice(result.error?.message ?? '无法打开建桥课表');
+        return;
+      }
       var result = await widget.gateway.loginRemembered(account, password, remember: _remember, schoolId: school?.profile.id);
       var declined = false;
       if (result.error?.code == GatewayCode.adapterConsentRequired) {
@@ -268,6 +275,9 @@ class _LoginPageState extends State<LoginPage> {
                     _SchoolField(name: school.profile.name, onTap: _busy ? null : () => unawaited(_pickSchool())),
                     SizedBox(height: campusFieldGap(context)),
                   ],
+                  if (_gench)
+                    const Text('登录工作台后，课表和成绩按学号保存在本机。离线课表单独保留。请勿在共用设备上登录。')
+                  else ...[
                   AutofillGroup(onDisposeAction: AutofillContextAction.cancel, child: Column(children: [
                     TextField(
                       controller: _account, enabled: !_busy, onChanged: (_) => setState(() => _accountError = null),
@@ -291,12 +301,15 @@ class _LoginPageState extends State<LoginPage> {
                     SizedBox(width: 48, height: 48, child: Checkbox(key: const ValueKey('remember-account'), semanticLabel: '记住账号', value: _remember, onChanged: _busy ? null : (value) => _chooseRemember(value == true))),
                     ExcludeSemantics(child: GestureDetector(onTap: _busy ? null : () => _chooseRemember(!_remember), child: const Padding(padding: EdgeInsets.symmetric(vertical: 4), child: Text('记住账号', style: TextStyle(fontSize: CampusFontSize.secondary))))),
                   ]),
+                  ],
                   const SizedBox(height: 8),
                   SizedBox(width: double.infinity, child: FilledButton(
                     style: campusProminent,
                     onPressed: _busy ? null : _attempt,
-                    child: CampusBusyContent(busy: _busy, label: widget.switching ? '登录并切换' : '登录', busyLabel: widget.switching ? '正在登录并切换' : '正在登录', icon: const CampusIcon(CampusIcons.login)),
+                    child: CampusBusyContent(busy: _busy, label: _gench ? '登录建桥工作台并同步' : widget.switching ? '登录并切换' : '登录', busyLabel: _gench ? '正在打开' : widget.switching ? '正在登录并切换' : '正在登录', icon: const CampusIcon(CampusIcons.login)),
                   )),
+                  if (_gench)
+                    TextButton(onPressed: _busy ? null : () => _attempt(offline: true), child: const Text('进入本机课表')),
                   // [人工决策-2026-10-18 15:18:41] 勾选框读屏读整句「我已阅读并同意用户协议和隐私政策」（以前只念“复选框”），
                   // 点「我已阅读并同意」几个字也能勾选（同常见 App 的同意行）；两个链接仍单独可点（用户从走查清单选定）。
                   // [人工决策-2026-11-17 21:24:25] 设计审查后用户选定：同意行从屏幕最底挪到登录按钮正下方（卡片里，同淘宝、支付宝），读按钮时就看得到；

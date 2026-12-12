@@ -7,6 +7,7 @@ import 'package:superxd/application/auto_sync.dart';
 import 'package:superxd/application/campus_sync.dart';
 import 'package:superxd/domain/campus_clock.dart';
 import 'package:superxd/domain/campus_gateway.dart';
+import 'package:superxd/page/gench_import_page.dart';
 import 'package:superxd/domain/campus_log.dart';
 import 'package:superxd/domain/schedule_store.dart';
 import 'package:superxd/domain/sync_record.dart';
@@ -164,6 +165,7 @@ class _AcademicPageState extends State<AcademicPage> {
     const rowPadding = EdgeInsets.symmetric(horizontal: 20);
     final autoSync = widget.autoSync;
     final latest = _latest;
+    final gench = genchAccount(widget.gateway);
     // 行尾的短状态最多占行宽的四成：ListTile 给行尾的宽度不设上限，长了会把标题挤成一字一行（11-18 用户截图）。
     Widget trailing(String text) => ConstrainedBox(
       constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .4),
@@ -187,7 +189,7 @@ class _AcademicPageState extends State<AcademicPage> {
             const SizedBox(height: 4),
             DotSeparatedText([
               if (_week case final week?) '第 $week 周',
-              if (latest != null) '${latest.trigger == SyncTrigger.auto ? '自动' : '手动'}同步于${formatCampusRelative(latest.at.toIso8601String())}' else '还没有同步记录',
+              if (gench != null) (gench.activeSession?.loginId == '建桥本机课表' ? '建桥离线课表' : '建桥个人课表') else if (latest != null) '${latest.trigger == SyncTrigger.auto ? '自动' : '手动'}同步于${formatCampusRelative(latest.at.toIso8601String())}' else '还没有同步记录',
             ].join(' · '), style: secondary),
           ])),
           // 等你来选的教务课表（自动同步留下的）：随时打开，同打扰时机里弹的那一个。
@@ -222,12 +224,14 @@ class _AcademicPageState extends State<AcademicPage> {
             ListTile(
               contentPadding: rowPadding,
               leading: const CampusIcon(CampusIcons.sync),
-              title: const Text('同步'),
+              title: Text(gench != null ? '导入建桥课表' : '同步'),
               subtitle: _syncing ? DotSeparatedText(_progress?.label ?? '正在同步', style: secondary) : null,
               trailing: _syncing ? const CampusLoader(curve: CampusCurve.lissajous, size: 24) : null,
-              onTap: _syncing ? null : _start,
+              onTap: gench == null ? (_syncing ? null : _start) : () async {
+                if (await showGenchImport(context, gench) && mounted) await _load();
+              },
             ),
-            if (autoSync != null)
+            if (gench == null && autoSync != null)
               ListTile(
                 contentPadding: rowPadding,
                 leading: const CampusIcon(CampusIcons.timer),
@@ -238,7 +242,7 @@ class _AcademicPageState extends State<AcademicPage> {
                   if (mounted) await _load();
                 },
               ),
-            ListTile(
+            if (gench == null) ListTile(
               contentPadding: rowPadding,
               leading: const CampusIcon(CampusIcons.history),
               title: const Text('同步记录'),

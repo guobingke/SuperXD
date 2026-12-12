@@ -262,6 +262,7 @@ class _AccountPageState extends State<AccountPage> {
           // 多行卡片去掉横向内边距，行自带 20 边距：按下变暗时整行铺满卡片宽度，同 iOS 分组列表。
           CampusSurface(padding: const EdgeInsets.symmetric(vertical: 8), child: Column(children: [
             // 记住账号：开着时点按关闭（删凭据）；关着时点按输密码核对后开启。
+            if (!widget.session.gateway.isGenchLocal)
             ListTile(
               contentPadding: rowPadding, leading: const CampusIcon(CampusIcons.lock), title: const BalancedText('记住账号'),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [

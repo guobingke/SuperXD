@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart';
 
 import 'package:superxd/domain/account.dart';
+import 'package:superxd/domain/gench_schedule.dart';
 import 'package:superxd/domain/school_profile.dart';
+import 'package:superxd/domain/schedule_store.dart';
 import 'package:superxd/domain/campus_gateway.dart';
 import 'package:superxd/domain/gateway_code.dart';
 import 'package:superxd/domain/sync_record.dart';
@@ -13,6 +15,14 @@ abstract class AccountAccess extends ChangeNotifier implements CampusGateway {
   AccountIdentity? get activeIdentity;
   AccountAdapterBinding? get activeAdapterBinding => null;
   SchoolProfile? get activeSchool => null;
+  bool get isGenchLocal => activeSchool?.adapterId == genchAdapterId;
+  Future<GatewayResult<LoginView>> openGench({GenchSchedule? pack, String? expectedRevisionId,
+      String? studentId, List<GradesView>? gradeViews, int? expectedGeneration}) async => _unsupportedLocal();
+  Future<GatewayResult<RevisionView>> importGench(GenchSchedule pack, {required String? expectedRevisionId,
+      required int expectedGeneration, String? studentId, List<GradesView>? gradeViews}) async => _unsupportedLocal();
+  Future<GatewayResult<int>> importGenchGrades(List<GradesView> views, {required int expectedGeneration, String? studentId}) async => _unsupportedLocal();
+  Future<GatewayResult<List<TermRef>>> listGenchGradeTerms() async => _unsupportedLocal();
+  GatewayResult<T> _unsupportedLocal<T>() => GatewayResult(ok: false, source: 'local', fetchedAt: '', error: const GatewayError(code: GatewayCode.adapterUnavailable, message: '本机课表不可用'));
   @override
   Future<GatewayResult<LoginView>> login(String account, String password, {String? schoolId});
   // 学期、课表、作息、开学日或提醒设置在本机写入成功后通知；课前提醒据此重新对账。
