@@ -12,6 +12,16 @@ import 'package:superxd/theme/campus_theme.dart';
 import 'package:superxd/social/social_spaces.dart';
 
 void main() {
+  test('建桥公告改为本机缓存且打开会影响校方已读状态，已同意旧版的用户需看到更新提示', () {
+    expect(legalRevision, 25);
+    expect(legalChanges, contains('本机'));
+    expect(legalChanges, contains('校方标记为已读'));
+    final previous = LegalNoticeMemory.memory(agreedRevision: 24, seenRevision: 24);
+    addTearDown(previous.dispose);
+    previous.check(legalRevision);
+    expect(previous.takePending(), (revision: legalRevision, consent: false));
+  });
+
   testWidgets('隐私政策先摘要再分节，末尾三份清单；覆盖建桥教务与公告、私信服务器数据、第三方 SDK、权限与用户权利，长文能滚到底', (tester) async {
     await tester.pumpWidget(
       MaterialApp(theme: campusTheme(), home: const LegalPage(privacy: true)),
@@ -30,15 +40,21 @@ void main() {
       ('一、处理者与服务器', '建桥版未配置原项目的中转服务器'),
       ('一、处理者与服务器', '服务器能看到你的 IP 地址，只用来限流'),
       ('二、教务账号、课表与成绩', '建桥工作台'),
-      ('二、教务账号、课表与成绩', '按学号保存在本机'),
-      ('二、教务账号、课表与成绩', '通知公告'),
-      ('二、教务账号、课表与成绩', '不将公告写入应用数据库'),
+      ('二、教务账号、课表与成绩', '课表和成绩按学号保存在本机'),
+      ('二、教务账号、课表与成绩', '首次需你主动点「同步公告」'),
+      ('二、教务账号、课表与成绩', '先显示本机缓存，距上次同步超过 10 分钟时自动刷新列表'),
+      ('二、教务账号、课表与成绩', '核对学号后，只同步当前账号可见的「通知公告」列表'),
+      ('二、教务账号、课表与成绩', '不会自动批量打开公告'),
+      ('二、教务账号、课表与成绩', '校方会将该条公告标记为已读'),
+      ('二、教务账号、课表与成绩', '已保存的纯文本正文可离线查看'),
       ('二、教务账号、课表与成绩', '网页本身可能缓存'),
       // 11-15 应用账号改为自己的账号体系（人工决策见 domain/app_account.dart）：服务器只存哈希、不提供人工找回，都要写明。
       ('三、应用账号', '服务器只保存它们的不可逆哈希'),
       ('三、应用账号', '开发者不提供人工找回'),
       ('三、应用账号', '查出大致属地（不保存 IP）'),
       // 11-14 私信跟着应用账号（人工决策见 social/social_service.dart）：服务器能看出账号之间的好友关系、换手机时公钥由服务器转交，都要写明。
+      ('四、私信', '消息页不再提供「面对面」按钮'),
+      ('四、私信', '其他页面的蓝牙分享仍可使用'),
       ('四、私信', '所以服务器知道哪些应用账号互为好友'),
       ('四、私信', '新手机的好友名单和公钥由服务器给出'),
       ('六、百宝箱：学习通签到', '本机不存签到记录和群消息'),
@@ -61,6 +77,7 @@ void main() {
       ('十一、本机存储、日志与诊断包', '本机留一份约 1MB 的错误记录'),
       ('十一、本机存储、日志与诊断包', '只在你点「导出日志」时存到 Download/SuperXD'),
       ('十一、本机存储、日志与诊断包', '只有你点「上传诊断包」并确认后才发送'),
+      ('十二、你的选择与权利', '不会撤销校方的已读记录'),
       ('十二、你的选择与权利', '这时应用账号、经服务器的私信、挑战与积分、解锁和节日抽奖都不联网'),
       ('十二、你的选择与权利', '撤回同意'),
       ('十三、未成年人', '未满 14 周岁'),
@@ -83,6 +100,7 @@ void main() {
       ('附录二 系统权限', 'Wi-Fi 状态与厂商标识服务'),
       ('附录三 保存期限', '课表：每学期最多 100 个历史版本'),
       ('附录三 保存期限', '开发者模式日志 7 天、20MB'),
+      ('附录三 保存期限', '每个学号在本机最多保留 100 条公告的标题、来源、日期（若有）、已读状态'),
       ('附录三 保存期限', '注销应用账号不提前删除抽签结果'),
       ('附录三 保存期限', '诊断包 30 天后删除'),
       ('附录三 保存期限', '手写文档服务：任务元数据与渲染成品在结束后 30 分钟自动删除'),
@@ -210,7 +228,7 @@ void main() {
   test('建桥版本、并装、默认开发与非debug发布配置一致', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();
     final gradle = File('android/app/build.gradle.kts').readAsStringSync();
-    expect(pubspec, contains('version: 1.0.0-gench.3+55'));
+    expect(pubspec, contains('version: 1.0.0-gench.4+56'));
     expect(pubspec, contains('default-flavor: production'));
     expect(gradle, contains('applicationIdSuffix = ".alpha"'));
     expect(gradle, contains('Release signing is required'));

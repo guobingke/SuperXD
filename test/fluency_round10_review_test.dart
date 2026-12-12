@@ -160,7 +160,7 @@ void main() {
     expect(find.text('已就绪应用'), findsOneWidget);
   });
 
-  testWidgets('F01b: DirectBootstrap 启动时只有静态底色，失败可重试进入主应用', (tester) async {
+  testWidgets('F01b: DirectBootstrap 沿用浅深启动底色，图标淡入并略微放大，失败可重试进入主应用', (tester) async {
     final firstAttempt = Completer<Widget>();
     var calls = 0;
 
@@ -178,11 +178,22 @@ void main() {
     expect(find.text('正在准备'), findsNothing);
     expect(find.byType(MaterialApp), findsNothing);
     expect(tester.widget<ColoredBox>(find.byType(ColoredBox)).color, CampusPalette.values.first.backgroundTop);
-    expect(tester.binding.transientCallbackCount, 0, reason: '主应用未就绪时不播放启动动画');
+    final icon = find.byType(Image);
+    expect(icon, findsOneWidget);
+    final provider = tester.widget<Image>(icon).image as ResizeImage;
+    expect((provider.imageProvider as ExactAssetImage).assetName, 'assets/app_icon.png');
+    double alpha() => tester.widget<Opacity>(find.ancestor(of: icon, matching: find.byType(Opacity))).opacity;
+    double scale() => tester.widget<Transform>(find.ancestor(of: icon, matching: find.byType(Transform))).transform.entry(0, 0);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(alpha(), inExclusiveRange(0, 1));
+    expect(scale(), inExclusiveRange(.9, 1));
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
     await tester.pump();
     expect(tester.widget<ColoredBox>(find.byType(ColoredBox)).color, CampusPalette.darkValues.first.backgroundTop);
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(alpha(), 1);
+    expect(scale(), 1);
     expect(tester.binding.transientCallbackCount, 0);
 
     firstAttempt.completeError(StateError('db open failed'));
@@ -200,6 +211,34 @@ void main() {
 
     expect(calls, 2);
     expect(find.text('重试后主应用'), findsOneWidget);
+  });
+
+  testWidgets('DirectBootstrap 减少动态时图标静止，应用就绪不等动画时间', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final ready = Completer<Widget>();
+    await tester.pumpWidget(DirectBootstrap(loadApp: () => ready.future));
+    expect(find.byType(Image), findsOneWidget);
+    expect(tester.binding.transientCallbackCount, 0);
+    const app = SizedBox(key: ValueKey('no-motion'));
+    ready.complete(app);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byWidget(app), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
+  });
+
+  testWidgets('DirectBootstrap 图标入场未完成也立即展示主应用', (tester) async {
+    final ready = Completer<Widget>();
+    await tester.pumpWidget(DirectBootstrap(loadApp: () => ready.future));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.byType(Image), findsOneWidget);
+    const app = SizedBox(key: ValueKey('fast'));
+    ready.complete(app);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byWidget(app), findsOneWidget);
+    expect(tester.binding.transientCallbackCount, 0);
   });
 
   testWidgets('DirectBootstrap 的 600ms 稳定期从主应用首帧开始，加载时间不抵扣', (tester) async {

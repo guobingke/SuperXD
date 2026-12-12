@@ -206,6 +206,49 @@ test('浏览器：工作台菜单与内嵌教务加载顺序', () => {
   runInChrome('<!doctype html><meta charset="utf-8"><body><script>' + source + '</script></body>', exercisePortal);
 });
 
+function exerciseNotices() {
+  const check = (ok, why) => { if (!ok) throw Error(why); };
+  const page = new URL('https://my.gench.edu.cn/FAP5.Portal/mobile.html');
+  const run = (step, extra = {}, url = page) => noticeStep(url, {step, ...extra});
+  const labels = '<div>我的课表</div><div>教务系统</div><div>常用应用</div>';
+  const profile = '<div class="me-name">测试同学 0123456</div>';
+  const link = '<div><span>通知公告</span><span id="link">2条新通知</span></div>';
+  document.body.innerHTML = labels + profile + link;
+  let clicks = 0;
+  document.querySelector('#link').onclick = () => clicks++;
+  check(run('home', {}, new URL('https://my.gench.edu.cn/FAP5.IdentityServer/SignIn2.html')).state === 'wait', '认证页不读取');
+  check(run('home', {owner:'1111111'}).state === 'wrong' && !clicks, '不允许账号串用');
+  check(run('home', {owner:'0123456'}).state === 'opened' && clicks === 1, '核对学号后只打开列表');
+  document.body.innerHTML = labels + link;
+  check(run('home', {owner:'0123456'}).state === 'wait', '没有明确学号不读取');
+  const row = source => '<div class="t-cell"><div class="t-cell__title-text">测验通知</div><div class="t-cell__description">' + source + '</div></div>';
+  document.body.innerHTML = '<div class="t-tabs__item t-tabs__item--active">未读</div><div class="t-tabs__item">已读</div>' +
+    '<div class="t-pull-down-refresh">' + row('教务处') + row('图书馆') + '<div class="list-end-text">没有更多了</div></div>';
+  const box = document.querySelector('.t-pull-down-refresh');
+  box.onclick = () => clicks++;
+  const list = run('list');
+  check(!list.read && list.items.length === 2 && list.end && clicks === 1, '同步只读列表');
+  const target = {title:'测验通知', source:'教务处', date:'', read:false};
+  check(run('select', {target:{...target,source:'其他'},read:false}).state === 'missing' && clicks === 1, '部门不符不打开');
+  check(run('select', {target,read:false}).state === 'selected' && clicks === 2, '点击精确对应的标题');
+  box.insertAdjacentHTML('beforeend', row('教务处'));
+  check(run('select', {target,read:false}).state === 'ambiguous' && clicks === 2, '重复项不猜测');
+  document.body.insertAdjacentHTML('beforeend', '<div class="message-detail-dialog"><div class="t-dialog message-detail-dialog"><h3>测验通知</h3><span>未读</span>' +
+    '<div class="message-detail"><div class="message-content">请按时参加测验<button>标记已读</button></div><div class="message-content"><a>第二段</a></div></div><button class="t-button">标记已读</button></div></div>');
+  document.querySelector('.message-detail-dialog').onclick = () => clicks++;
+  check(run('detail',{target}).body.endsWith('第二段') && clicks === 2, '只提取正文，不自动操作');
+  check(run('mark',{target:{...target,title:'另一个'}}).state === 'wait' && clicks === 2, '错误弹窗不确认');
+  check(run('mark',{target}).state === 'marked' && clicks === 3, '仅点击详情外的已读按钮');
+  check(run('mark',{target:{...target,read:true}}).state === 'wait' && clicks === 3, '已读不重复操作');
+  document.querySelector('.message-detail-dialog span').textContent = '已读';
+  check(run('detail',{target}).read, '可见标记已读才确认');
+}
+
+test('浏览器：公告按工作台可见学号核验，列表不触发已读，单条精确匹配', () => {
+  const source = ['gench_portal', 'gench_notices'].map(file => fs.readFileSync(new URL('../tool/' + file + '.js', import.meta.url), 'utf8')).join('\n');
+  runInChrome('<!doctype html><meta charset="utf-8"><body><script>' + source + '</script></body>', exerciseNotices);
+});
+
 function exerciseGrades() {
   const check = (ok, name) => { if (!ok) throw Error(name); };
   const term = n => '<div><div><h3 class="semesterName">2024-2025-' + n + '</h3></div>' +

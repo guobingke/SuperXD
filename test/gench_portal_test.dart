@@ -4,18 +4,53 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:superxd/page/gench_webview.dart';
+import 'package:superxd/domain/gench_notice.dart';
 import 'package:superxd/page/gench_notices.dart';
+import 'package:superxd/page/gench_webview.dart';
+import 'package:superxd/page/gench_notice_web.dart';
 import 'package:superxd/theme/campus_theme.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
+import 'fixture_campus_gateway.dart';
+import 'page_fixture_support.dart';
+
+class _Notices extends FixtureAccounts {
+  _Notices()
+    : super(
+        FixtureCampusGateway(readText: (name) async => pageFixtures()[name]!),
+        signedIn: true,
+      );
+  GenchInbox inbox = const GenchInbox();
+  int reads = 0;
+  @override
+  Future<GenchInbox> readGenchNotices() async {
+    reads++;
+    return inbox;
+  }
+
+  @override
+  Future<GenchInbox> saveGenchNotices(
+    List<GenchNotice> items, {
+    required int expectedGeneration,
+    required bool sync,
+  }) async {
+    expect(expectedGeneration, generation);
+    return inbox = inbox.merge(items, syncedAt: sync ? DateTime.now() : null);
+  }
+}
+
 class _Platform extends WebViewPlatform {
+  int webCount = 0;
   late _Delegate navigation;
   late _Controller web;
   @override
   PlatformWebViewController createPlatformWebViewController(
     PlatformWebViewControllerCreationParams params,
-  ) => web = _Controller(params);
+  ) {
+    webCount++;
+    return web = _Controller(params);
+  }
+
   @override
   PlatformNavigationDelegate createPlatformNavigationDelegate(
     PlatformNavigationDelegateCreationParams params,
@@ -60,6 +95,7 @@ class _Controller extends PlatformWebViewController {
   _Controller(super.params) : super.implementation();
   final requests = <String>[];
   final scripts = <String>[];
+  final replies = <Object>[];
   Object reply = 0;
   int backs = 0;
   @override
@@ -78,7 +114,7 @@ class _Controller extends PlatformWebViewController {
   @override
   Future<Object> runJavaScriptReturningResult(String javaScript) async {
     scripts.add(javaScript);
-    return reply;
+    return replies.isEmpty ? reply : replies.removeAt(0);
   }
 }
 
@@ -88,6 +124,7 @@ void main() {
   const mobile = 'https://my.gench.edu.cn/FAP5.Portal/mobile.html?rnd=123';
   Future<_Platform> open(
     WidgetTester tester, {
+    _Notices? account,
     bool notices = false,
     bool grades = false,
     ValueChanged<GenchTransfer?>? onDone,
@@ -95,6 +132,7 @@ void main() {
     // 避免磁盘读取和上一条测试缓存的 Future 与虚拟时钟竞争。
     const assets = [
       'tool/gench_portal.js',
+      'tool/gench_notices.js',
       'tool/gench_import.html',
       'tool/gench_grades.js',
     ];
@@ -117,8 +155,10 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: campusTheme(),
-        home: notices
-            ? const Scaffold(body: GenchNotices())
+        home: account != null
+            ? Scaffold(body: GenchNotices(account: account))
+            : notices
+            ? const Scaffold(body: NoticeLogin())
             : onDone == null
             ? GenchWebView(grades: grades)
             : Builder(
@@ -143,16 +183,90 @@ void main() {
       await tester.tap(find.text('开始'));
       await tester.pumpAndSettle();
     }
-    expect(platform.web.requests, ['https://my.gench.edu.cn/']);
+    if (account == null) {
+      expect(platform.web.requests, ['https://my.gench.edu.cn/']);
+    }
     return platform;
   }
 
-  testWidgets('公告只在手机工作台定位一次，认证页不运行脚本，刷新重回列表', (tester) async {
+  testWidgets('首次同步只存列表，点开才确认已读，返回后从缓存阅读', (tester) async {
+    final account = _Notices();
+    final p = await open(tester, account: account);
+    expect(p.webCount, 0);
+    const home = '{"state":"opened","count":1}';
+    const unread =
+        '{"state":"list","read":false,"end":true,"items":[{"date":"","source":"教务处","title":"合成公告"}]}';
+    Future<void> run(List<String> states) async {
+      await tester.pumpAndSettle();
+      p.web.replies.addAll(states);
+      p.finish(mobile);
+      for (int i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+      await tester.pumpAndSettle();
+      expect(p.web.replies, isEmpty);
+    }
+
+    await tester.tap(find.text('同步公告'));
+    await run([
+      home,
+      unread,
+      '{"state":"tab"}',
+      '{"state":"list","read":true,"end":true,"items":[]}',
+    ]);
+    expect(account.inbox.items.single.read, isFalse);
+    expect(find.text('未读 1'), findsOneWidget);
+    await tester.tap(find.text('合成公告'));
+    await run([
+      home,
+      unread,
+      '{"state":"selected"}',
+      '{"state":"detail","read":false,"body":"正文内容"}',
+      '{"state":"marked"}',
+      '{"state":"detail","read":true,"body":"正文内容"}',
+    ]);
+    expect(find.text('正文内容'), findsOneWidget);
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(find.text('已读 1'), findsOneWidget);
+    await tester.tap(find.text('合成公告'));
+    await tester.pumpAndSettle();
+    expect(find.text('正文内容'), findsOneWidget);
+    expect(p.webCount, 2);
+  });
+
+  testWidgets('只在返回已同步的过期列表时自动更新，断网可读已缓存正文', (tester) async {
+    final account = _Notices()
+      ..inbox = GenchInbox(
+        items: const [
+          GenchNotice(title: '已保存', date: '', read: true, body: '离线正文'),
+        ],
+        syncedAt: DateTime.now(),
+      );
+    final p = await open(tester, account: account);
+    expect(p.webCount, 0);
+    await tester.tap(find.text('已保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('离线正文'), findsOneWidget);
+    account.inbox = GenchInbox(
+      items: account.inbox.items,
+      syncedAt: DateTime(2020),
+    );
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(p.webCount, 1);
+    await tester.tap(find.text('已保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('离线正文'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(p.webCount, 1);
+  });
+
+  testWidgets('公告再认证页面只允许校方导航，认证页不运行脚本', (tester) async {
     final platform = await open(tester, notices: true);
-    final web = platform.web;
-    platform.finish(identity);
+    platform.navigation.end(identity);
     await tester.pump();
-    expect(web.scripts, isEmpty);
+    expect(platform.web.scripts, isEmpty);
     expect(
       await platform.navigation.navigate(
         NavigationRequest(url: 'https://example.org/', isMainFrame: true),
@@ -165,47 +279,6 @@ void main() {
       ),
       NavigationDecision.navigate,
     );
-    web.reply = true;
-    platform.finish(mobile);
-    await tester.pump();
-    expect(web.scripts.single, contains('openGenchNotices(location)'));
-    platform.finish(mobile);
-    await tester.pump();
-    expect(web.scripts, hasLength(1));
-    await tester.tap(find.byTooltip('刷新公告'));
-    await tester.pump();
-    expect(web.requests, [genchPortal, genchPortal]);
-    platform.finish(mobile);
-    await tester.pump();
-    expect(web.scripts, hasLength(2));
-    await tester.tap(find.byTooltip('返回校方上一页'));
-    await tester.pump();
-    expect(web.backs, 1);
-  });
-
-  testWidgets('公告返回时取消尚未完成的自动定位', (tester) async {
-    final platform = await open(tester, notices: true);
-    platform.finish(mobile);
-    await tester.pump();
-    await tester.tap(find.byTooltip('返回校方上一页'));
-    await tester.pump();
-    platform.finish(mobile);
-    await tester.pump(const Duration(seconds: 1));
-    expect(platform.web.scripts, hasLength(1));
-  });
-
-  testWidgets('公告加载超时可重试，页面变化时保留手动入口', (tester) async {
-    final platform = await open(tester, notices: true);
-    await tester.pump(const Duration(seconds: 26));
-    await tester.tap(find.text('重试'));
-    await tester.pump();
-    expect(platform.web.requests, hasLength(2));
-    platform.finish(mobile);
-    for (int i = 0; i < 14; i++) {
-      await tester.pump(const Duration(milliseconds: 600));
-    }
-    expect(find.textContaining('请点'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
   });
 
   for (final skip in [false, true]) {

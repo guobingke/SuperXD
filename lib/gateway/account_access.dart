@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'package:superxd/domain/account.dart';
+import 'package:superxd/domain/gench_notice.dart';
 import 'package:superxd/domain/gench_schedule.dart';
 import 'package:superxd/domain/school_profile.dart';
 import 'package:superxd/domain/schedule_store.dart';
@@ -22,6 +23,9 @@ abstract class AccountAccess extends ChangeNotifier implements CampusGateway {
       required int expectedGeneration, String? studentId, List<GradesView>? gradeViews}) async => _unsupportedLocal();
   Future<GatewayResult<int>> importGenchGrades(List<GradesView> views, {required int expectedGeneration, String? studentId}) async => _unsupportedLocal();
   Future<GatewayResult<List<TermRef>>> listGenchGradeTerms() async => _unsupportedLocal();
+  Future<GenchInbox> readGenchNotices() async => throw UnsupportedError('建桥公告不可用');
+  Future<GenchInbox> saveGenchNotices(List<GenchNotice> items,
+      {required int expectedGeneration, required bool sync}) async => throw UnsupportedError('建桥公告不可用');
   GatewayResult<T> _unsupportedLocal<T>() => GatewayResult(ok: false, source: 'local', fetchedAt: '', error: const GatewayError(code: GatewayCode.adapterUnavailable, message: '本机课表不可用'));
   @override
   Future<GatewayResult<LoginView>> login(String account, String password, {String? schoolId});

@@ -6,6 +6,8 @@ import 'package:superxd/domain/account.dart';
 import 'package:superxd/domain/auto_sync.dart';
 import 'package:superxd/domain/campus_gateway.dart';
 import 'package:superxd/domain/compact_storage.dart';
+import 'package:superxd/domain/gench_notice.dart';
+import 'package:superxd/local/gench_notice_store.dart';
 import 'package:superxd/domain/grades.dart' show GradeDataException, gradePayloadLimit;
 import 'package:superxd/local/legacy_import.dart';
 import 'package:superxd/domain/schedule_store.dart';
@@ -46,7 +48,7 @@ class AppDatabase {
     if (databasePath == null) throw ArgumentError('必须显式指定数据库路径；账号数据库请使用 AccountStore');
     final db = await openDatabase(
       databasePath,
-      version: 10,
+      version: 11,
       onConfigure: (db) => _configure(db, databasePath),
       onCreate: _create,
       onUpgrade: _upgrade,
@@ -57,7 +59,7 @@ class AppDatabase {
 
   // reclaim：前台接管旧引擎遗留的连接（人工决策见 AccountStore.open）。
   static Future<AppDatabase> openForAccount({required String databasePath, required AccountIdentity identity, bool reclaim = false}) async {
-    final db = await databaseFactory.openDatabase(databasePath, options: OpenDatabaseOptions(version: 10, singleInstance: reclaim, rollbackActiveTransactionOnOpen: reclaim,
+    final db = await databaseFactory.openDatabase(databasePath, options: OpenDatabaseOptions(version: 11, singleInstance: reclaim, rollbackActiveTransactionOnOpen: reclaim,
       onConfigure: (db) async {
         await _configure(db, databasePath);
         // Android 会先创建 android_metadata；它不是旧业务数据，不能阻止新账号库初始化。
@@ -135,6 +137,7 @@ class AppDatabase {
     if (oldVersion < 8) await _createAutoSync(db);
     if (oldVersion < 9) await _createSyncRecord(db);
     if (oldVersion < 10) await _compressLegacyPayloads(db);
+    if (oldVersion < 11) await GenchNoticeStore.create(db);
   }
 
   static Future<bool> _hasTable(DatabaseExecutor db, String name) async =>
@@ -334,6 +337,7 @@ CREATE TABLE bells_cache (
     await _createReminderSetting(db);
     await _createAutoSync(db);
     await _createSyncRecord(db);
+    await GenchNoticeStore.create(db);
   }
 
   // 自动同步（人工决策见 domain/auto_sync.dart，v8 新增）：schedule_sync_hold 是和本地改过的课表冲突、等用户来选的教务课表，
@@ -837,18 +841,29 @@ ON CONFLICT(xn, xq) DO UPDATE SET revision_id = excluded.revision_id
     };
   }
 
-  // 旧共享库不具备成绩归属。即使账号切换与写入交错，也必须同时匹配库所有者和当前会话。
-  Future<void> _requireGradeOwner(DatabaseExecutor db, AccountIdentity owner) async {
+  // 旧共享库不能保存个人成绩和公告。切换与写入交错时，同时核对库所有者和当前会话。
+  Future<void> _requireGenchOwner(DatabaseExecutor db, AccountIdentity owner) async {
     if (!RegExp(r'^[0-9]{6,16}$').hasMatch(owner.loginId)) throw StateError('需要个人账号');
     final rows = await db.rawQuery('''
 SELECT 1 FROM account_owner o JOIN session s ON s.id = o.id AND s.login_id = o.login_id
 WHERE o.id = 1 AND o.source = ? AND o.login_id = ?
 ''', [owner.source, owner.loginId]);
-    if (rows.isEmpty) throw StateError('成绩与本机账号不匹配');
+    if (rows.isEmpty) throw StateError('建桥数据与本机账号不匹配');
   }
 
+  Future<GenchInbox> readGenchNotices(AccountIdentity owner) => _db.transaction((tx) async {
+    await _requireGenchOwner(tx, owner);
+    return GenchNoticeStore.read(tx);
+  });
+
+  Future<GenchInbox> saveGenchNotices(AccountIdentity owner, List<GenchNotice> items,
+      {required DateTime? syncedAt}) => _db.transaction((tx) async {
+    await _requireGenchOwner(tx, owner);
+    return GenchNoticeStore.save(tx, items, syncedAt: syncedAt);
+  });
+
   Future<List<({TermRef term, String payload, String fetchedAt})>> genchGradeRows(AccountIdentity owner) async {
-    await _requireGradeOwner(_db, owner);
+    await _requireGenchOwner(_db, owner);
     final rows = await _db.query('grades_cache', columns: ['xn', 'xq', 'payload_json', 'fetched_at'], limit: 33);
     return [
       for (final row in rows)
@@ -864,7 +879,7 @@ WHERE o.id = 1 AND o.source = ? AND o.login_id = ?
 
   Future<void> _replaceGenchGrades(Transaction tx, GenchGradeBatch batch, String fetchedAt, {bool requireAllTerms = false}) async {
     if (batch.rows.isEmpty || batch.rows.length > 32) throw ArgumentError('请核对成绩单学期数量');
-    await _requireGradeOwner(tx, batch.owner);
+    await _requireGenchOwner(tx, batch.owner);
     // 只有成绩页明确确认过整份替换。联合同步需在事务内核对旧学期，不能仅比较数量。
     if (requireAllTerms) {
       final incoming = {for (final row in batch.rows) (row.term.xn, row.term.xq)};

@@ -44,6 +44,7 @@ import 'package:superxd/local/network_mode_memory.dart';
 import 'package:superxd/local/legal_notice_memory.dart';
 import 'package:superxd/local/quick_nav_memory.dart';
 import 'package:superxd/page/about_page.dart' show warmPackageInfo;
+import 'package:superxd/page/gench_splash.dart';
 import 'package:superxd/playground/playground_store.dart';
 import 'package:superxd/social/identity_vault.dart';
 import 'package:superxd/relay/app_account_vault.dart';
@@ -459,9 +460,9 @@ class _DirectBootstrapState extends State<DirectBootstrap> {
       setState(() => _phase = BootstrapPhase.initializing);
       _load();
     }),
-    // 初始化期间沿用系统启动窗口的底色，不额外构建一套 MaterialApp 或播放转场。
-    BootstrapPhase.initializing => ColoredBox(
-      color: CampusPalette.byId(DisplaySettings.defaultPaletteId, brightness: MediaQuery.platformBrightnessOf(context)).backgroundTop,
+    // 仅在初始化期间显示图标。主应用就绪直接替换，不等动效结束。
+    BootstrapPhase.initializing => GenchSplash(
+      colors: CampusPalette.byId(DisplaySettings.defaultPaletteId, brightness: MediaQuery.platformBrightnessOf(context)),
     ),
     BootstrapPhase.ready => _app!,
   };

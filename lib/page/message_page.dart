@@ -30,7 +30,7 @@ import 'package:superxd/theme/campus_theme.dart';
 import 'package:superxd/theme/campus_transitions.dart';
 import 'package:superxd/theme/scroll_edge_fade.dart';
 
-// 建桥版使用校方公告和面对面分享，不启动私信收件箱。
+// 建桥版只显示本机公告，不挂载私信和蓝牙入口。
 class MessagePage extends StatefulWidget {
   const MessagePage({super.key, this.social, this.nearby, this.gateway, this.openVideo, this.openAccount, this.scan = scanInviteWithCamera});
   // 为空表示本次运行未接入私信（测试或未配置中转服务）。
@@ -128,6 +128,13 @@ class _MessagePageState extends State<MessagePage> {
 
   @override
   Widget build(BuildContext context) {
+    if (_notices) {
+      final account = widget.gateway! as AccountAccess;
+      return Column(children: [
+        const SectionTitleBar(title: '消息'),
+        Expanded(child: GenchNotices(key: ValueKey(account.generation), account: account)),
+      ]);
+    }
     final social = widget.social;
     final nearby = widget.nearby;
     return Column(children: [
@@ -137,7 +144,7 @@ class _MessagePageState extends State<MessagePage> {
         icon: const CampusIcon(CampusIcons.nearby),
         onPressed: () => Navigator.of(context, rootNavigator: true).push(CampusPageRoute<void>(name: 'NearbyPage', builder: (_) => NearbyPage(nearby: nearby, gateway: widget.gateway, openVideo: widget.openVideo))),
       )),
-      Expanded(child: _notices ? const GenchNotices() : social == null
+      Expanded(child: social == null
           ? const _CenteredText('当前版本未配置私信服务')
           : ListenableBuilder(listenable: social, builder: (context, _) => switch (social.status) {
               SocialStatus.loading => const Center(child: CampusLoading(label: '读取私信')),

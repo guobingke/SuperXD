@@ -160,7 +160,9 @@ void main() {
       expect(await database.termStartDate(_term.xn, _term.xq), '2026-08-31');
       await database.close();
       final upgraded = await openReadOnlyDatabase(file, singleInstance: false);
-      expect(await upgraded.getVersion(), 10);
+      expect(await upgraded.getVersion(), 11);
+      expect(await upgraded.query('gench_notice'), isEmpty);
+      expect(await upgraded.query('gench_notice_sync'), isEmpty);
       expect(await upgraded.query('account_owner'), isEmpty);
       expect(await upgraded.query('legacy_import_marker'), isEmpty);
       expect(await upgraded.query('reminder_setting'), isEmpty);
@@ -210,7 +212,7 @@ void main() {
   test('前台的其余本机库都显式回滚接回连接上停在中间的事务', () {
     final opening = [
       for (final file in Directory('lib').listSync(recursive: true).whereType<File>().where((file) => file.path.endsWith('.dart')))
-        if (RegExp(r'\bopenDatabase\(').hasMatch(file.readAsStringSync())) file.path,
+        if (RegExp(r'\bopenDatabase\(').hasMatch(file.readAsStringSync())) file.path.replaceAll('\\', '/'),
     ];
     expect(opening, containsAll(['lib/local/display_settings.dart', 'lib/social/social_store.dart', 'lib/toolbox/toolbox_store.dart', 'lib/toolbox/short_video/short_video_store.dart', 'lib/toolbox/chaoxing/chaoxing_store.dart']));
     for (final file in opening) {

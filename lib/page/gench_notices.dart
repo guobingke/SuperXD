@@ -1,246 +1,208 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
-import 'package:superxd/page/gench_webview.dart';
+import 'package:superxd/domain/gench_notice.dart';
+import 'package:superxd/gateway/account_access.dart';
+import 'package:superxd/page/gench_notice_reader.dart';
+import 'package:superxd/page/gench_notice_views.dart';
+import 'package:superxd/page/gench_notice_web.dart';
 import 'package:superxd/theme/campus_transitions.dart';
 
-// 只在用户打开消息后展示校方网页。列表、详情、已读状态均由学校维护。
 class GenchNotices extends StatefulWidget {
-  const GenchNotices({super.key});
+  const GenchNotices({
+    super.key,
+    required this.account,
+    this.selected,
+    this.onSaved,
+  });
+  final AccountAccess account;
+  final GenchNotice? selected;
+  final ValueChanged<GenchInbox>? onSaved;
 
   @override
   State<GenchNotices> createState() => _GenchNoticesState();
 }
 
 class _GenchNoticesState extends State<GenchNotices> {
-  WebViewController? _web;
-  Timer? _timeout;
-  Timer? _retry;
-  int _epoch = 0;
-  bool _started = false;
-  bool _loading = true;
-  bool _failed = false;
-  bool _locate = true;
-  String _hint = 'my.gench.edu.cn';
+  late final _owner = widget.account.activeSession?.loginId ?? '';
+  late final _generation = widget.account.generation;
+  late GenchNotice? _notice = widget.selected;
+  GenchInbox _inbox = const GenchInbox();
+  bool _busy = false;
+  bool _opened = false;
+  bool _resumeSync = false;
+  bool _visible = false;
+  NoticeProblem? _problem;
+  NoticeWeb? _web;
+
+  bool get _current =>
+      mounted &&
+      widget.account.generation == _generation &&
+      widget.account.activeSession?.loginId == _owner;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!TickerMode.valuesOf(context).enabled) {
-      _retry?.cancel();
-      return;
-    }
-    if (_started) return;
+    final wasVisible = _visible;
+    _visible = TickerMode.valuesOf(context).enabled;
+    if (!_visible || wasVisible) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _started || !TickerMode.valuesOf(context).enabled) return;
-      _started = true;
-      unawaited(_refresh());
-    });
-  }
-
-  void _stop() {
-    _epoch++;
-    _timeout?.cancel();
-    _retry?.cancel();
-  }
-
-  @override
-  void dispose() {
-    _stop();
-    super.dispose();
-  }
-
-  void _error() {
-    if (!mounted) return;
-    _stop();
-    setState(() {
-      _failed = true;
-      _loading = false;
-    });
-  }
-
-  void _start(String url) {
-    if (!mounted) return;
-    _stop();
-    _timeout = Timer(const Duration(seconds: 25), _error);
-    setState(() {
-      _hint = Uri.tryParse(url)?.host ?? '';
-      _failed = false;
-      _loading = true;
-    });
-  }
-
-  Future<void> _refresh() async {
-    _locate = true;
-    _start(genchPortal);
-    try {
-      if (_web == null) {
-        final controller = WebViewController();
-        await controller.setNavigationDelegate(
-          NavigationDelegate(
-            onNavigationRequest: (request) {
-              if (!request.isMainFrame || isGenchPage(request.url)) {
-                return NavigationDecision.navigate;
-              }
-              if (mounted) showCampusToast(context, '仅支持校方网页');
-              return NavigationDecision.prevent;
-            },
-            onPageStarted: _start,
-            onPageFinished: _finish,
-            onWebResourceError: (error) {
-              if (error.isForMainFrame == true) _error();
-            },
-          ),
-        );
-        await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
-        if (!mounted) return;
-        setState(() => _web = controller);
+      if (!_current || !_visible || _busy) return;
+      if (_resumeSync) {
+        unawaited(_sync());
+      } else if (_notice case final selected?) {
+        if (_opened) return;
+        _opened = true;
+        if (selected.body.isEmpty || !selected.read) unawaited(_sync());
+      } else {
+        unawaited(_load());
       }
-      await _web!.loadRequest(Uri.parse(genchPortal));
+    });
+  }
+
+  Future<void> _load() async {
+    if (!RegExp(r'^[0-9]{6,16}$').hasMatch(_owner)) return;
+    setState(() => _busy = true);
+    try {
+      final cache = await widget.account.readGenchNotices();
+      if (!_current) return;
+      setState(() {
+        _inbox = cache;
+        _busy = false;
+      });
+      final last = cache.syncedAt;
+      if (_visible &&
+          _problem?.login != true &&
+          last != null &&
+          DateTime.now().difference(last) > const Duration(minutes: 10)) {
+        unawaited(_sync());
+      }
     } catch (_) {
-      _error();
+      if (_current) {
+        setState(() {
+          _problem = const NoticeProblem('无法打开本机公告，请重试。');
+          _busy = false;
+        });
+      }
     }
   }
 
-  void _finish(String url) {
-    if (!mounted || _failed || !isGenchPage(url)) return;
-    _stop();
-    final uri = Uri.parse(url);
+  Future<void> _sync() async {
+    if (!_current || _busy || !_visible) return;
+    _resumeSync = false;
     setState(() {
-      _loading = false;
-      _hint = uri.host;
+      _busy = true;
+      _problem = null;
     });
-    if (!_locate ||
-        uri.origin != 'https://my.gench.edu.cn' ||
-        !RegExp(r'^/FAP5\.Portal/[^/]+\.html$').hasMatch(uri.path)) {
+    try {
+      final web = NoticeWeb(() => _current && _visible);
+      setState(() => _web = web);
+      final rows = await web.fetch(_owner, _notice);
+      if (!_current) return;
+      final saved = await widget.account.saveGenchNotices(
+        rows,
+        expectedGeneration: _generation,
+        sync: _notice == null,
+      );
+      if (!_current) return;
+      if (_notice != null) {
+        _notice =
+            saved.items.where((item) => item.id == _notice!.id).firstOrNull ??
+            rows.single;
+        widget.onSaved?.call(saved);
+        if (!_notice!.read) {
+          _problem = const NoticeProblem('正文已保存，校方尚未确认已读，可重试。');
+        }
+      } else {
+        _inbox = saved;
+      }
+    } on NoticeProblem catch (e) {
+      _problem = e;
+    } catch (_) {
+      _problem = const NoticeProblem('公告同步失败，已保留本机内容，请稍后重试。');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _web = null;
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _login() async {
+    final ok = await Navigator.of(context, rootNavigator: true).push<bool>(
+      CampusPageRoute(name: 'NoticeLogin', builder: (_) => const NoticeLogin()),
+    );
+    if (ok == true && _current) {
+      _resumeSync = true;
+      if (_visible) await _sync();
+    }
+  }
+
+  void _open(GenchNotice notice) {
+    if (!_current || (_busy && (!notice.read || notice.body.trim().isEmpty))) {
       return;
     }
-    unawaited(_openList(_epoch, 10));
-  }
-
-  Future<void> _openList(int epoch, int remaining) async {
-    try {
-      final source = await rootBundle.loadString('tool/gench_portal.js');
-      if (!mounted ||
-          epoch != _epoch ||
-          !_locate ||
-          !TickerMode.valuesOf(context).enabled) {
-        return;
-      }
-      final result = await _web!
-          .runJavaScriptReturningResult(
-            '(() => {\n$source\nreturn openGenchNotices(location);\n})()',
-          )
-          .timeout(const Duration(seconds: 4));
-      if (epoch != _epoch) return;
-      if (result == true) {
-        _locate = false;
-        return;
-      }
-      if (remaining > 0) {
-        _retry = Timer(
-          const Duration(milliseconds: 450),
-          () => unawaited(_openList(epoch, remaining - 1)),
-        );
-        return;
-      }
-    } catch (_) {
-      // 页面版本不匹配时不重定向，留在校方页面手动选择。
-    }
-    if (epoch == _epoch) setState(() => _hint = '请点工作台的「通知公告」');
-  }
-
-  Future<void> _back() async {
-    _locate = false;
-    _retry?.cancel();
-    try {
-      final web = _web;
-      if (web == null) return;
-      if (await web.canGoBack()) {
-        await web.goBack();
-      } else if (mounted) {
-        await _refresh();
-      }
-    } catch (_) {
-      _error();
-    }
+    Navigator.of(context, rootNavigator: true).push(
+      CampusPageRoute<void>(
+        name: 'GenchNoticeArticle',
+        builder: (_) => GenchNotices(
+          account: widget.account,
+          selected: notice,
+          onSaved: (saved) {
+            if (_current) setState(() => _inbox = saved);
+          },
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      top: false,
-      child: Column(
-        children: [
-          Row(
-            children: [
-              IconButton(
-                tooltip: '返回校方上一页',
-                icon: const Icon(Icons.arrow_back_ios_new, size: 18),
-                onPressed: _failed || _loading ? null : _back,
-              ),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '通知公告',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    Text(
-                      _hint == 'my.gench.edu.cn'
-                          ? '$_hint · 以工作台当前账号为准'
-                          : _hint,
-                      style: Theme.of(context).textTheme.bodySmall,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                tooltip: '刷新公告',
-                icon: const Icon(Icons.refresh),
-                onPressed: _loading ? null : _refresh,
-              ),
-            ],
-          ),
-          SizedBox(
-            height: 2,
-            child: _loading ? const LinearProgressIndicator() : null,
-          ),
-          Expanded(
-            child: _failed
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('校内公告暂时无法加载，请检查网络'),
-                        TextButton(
-                          onPressed: _refresh,
-                          child: const Text('重试'),
-                        ),
-                      ],
-                    ),
-                  )
-                : _web == null
-                ? const SizedBox.shrink()
-                : WebViewWidget(
-                    controller: _web!,
-                    gestureRecognizers: {
-                      Factory<OneSequenceGestureRecognizer>(
-                        EagerGestureRecognizer.new,
-                      ),
-                    },
-                  ),
-          ),
-        ],
+    if (!_current || !RegExp(r'^[0-9]{6,16}$').hasMatch(_owner)) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: Text('请先在「今天」同步个人课表，核对学号后再同步公告。'),
+        ),
+      );
+    }
+    final login = _problem?.login == true ? _login : null;
+    final page = switch (_notice) {
+      final item? => GenchNoticeArticle(
+        notice: item,
+        busy: _busy,
+        hint: _problem?.message,
+        onRetry: _sync,
+        onLogin: login,
       ),
+      null => GenchNoticeList(
+        inbox: _inbox,
+        busy: _busy,
+        hint: _problem?.message,
+        onRefresh: _sync,
+        onOpen: _open,
+        onLogin: login,
+      ),
+    };
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (_web case final web?)
+          ExcludeSemantics(
+            child: IgnorePointer(
+              child: _notice == null
+                  ? Offstage(child: WebViewWidget(controller: web.controller))
+                  : WebViewWidget(controller: web.controller),
+            ),
+          ),
+        if (_notice != null)
+          ColoredBox(color: Theme.of(context).scaffoldBackgroundColor),
+        page,
+      ],
     );
   }
 }

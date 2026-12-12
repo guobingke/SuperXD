@@ -8,6 +8,7 @@ import 'package:superxd/gateway/edu_auth.dart';
 import 'package:superxd/edu/kingo_client.dart';
 import 'package:superxd/gateway/account_access.dart';
 import 'package:superxd/domain/account.dart';
+import 'package:superxd/domain/gench_notice.dart';
 import 'package:superxd/domain/gench_schedule.dart';
 import 'package:superxd/edu/builtin_schools.dart';
 import 'package:superxd/domain/auto_sync.dart';
@@ -872,6 +873,37 @@ class AccountGateway extends AccountAccess implements EduSyncLease, WarmCampusGa
   Future<GatewayResult<List<TermRef>>> listGenchGradeTerms() {
     if (_active?.gateway.adapter is! GenchLocalAdapter) return Future.value(_changed());
     return _dispatch((gateway) async => _ok(gateway.genchGradeTerms));
+  }
+
+  @override
+  Future<GenchInbox> readGenchNotices() => _genchInbox(generation,
+      (db, owner) => db.readGenchNotices(owner));
+
+  @override
+  Future<GenchInbox> saveGenchNotices(List<GenchNotice> items,
+      {required int expectedGeneration, required bool sync}) {
+    final snapshot = List<GenchNotice>.unmodifiable(items);
+    return _genchInbox(expectedGeneration, (db, owner) =>
+        db.saveGenchNotices(owner, snapshot, syncedAt: sync ? _now() : null));
+  }
+
+  Future<GenchInbox> _genchInbox(int expectedGeneration,
+      Future<GenchInbox> Function(AppDatabase db, AccountIdentity owner) operation) async {
+    final context = _active;
+    if (context == null || generation != expectedGeneration ||
+        context.gateway.adapter is! GenchLocalAdapter ||
+        context.identity.source != builtinGenchSchool.origin ||
+        context.session.loginId != context.identity.loginId ||
+        !RegExp(r'^[0-9]{6,16}$').hasMatch(context.identity.loginId)) {
+      throw StateError('请先登录建桥工作台并同步');
+    }
+    // _dispatch 固定本次操作的账号库，切换时等待在途事务结束并拒绝返回旧账号结果。
+    final result = await _dispatch((gateway) async =>
+        _ok(await operation(gateway.database, context.identity)));
+    if (!result.ok || generation != expectedGeneration || !identical(context, _active)) {
+      throw StateError(result.error?.message ?? '账号已变化，请重试');
+    }
+    return result.data!;
   }
   @override
   Future<GatewayResult<List<TermRef>>> syncTerms() => _notifyWrite(_dispatch((gateway) => gateway.syncTerms(), recover: true));
