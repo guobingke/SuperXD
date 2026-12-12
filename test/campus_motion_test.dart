@@ -26,18 +26,25 @@ Widget host(Widget child, {bool reduced = false, bool ticker = true}) =>
     );
 
 void main() {
-  test('三种曲线预采样有界、闭合，循环查表不越界', () {
+  test('所有加载入口均沿圆环从顶部顺时针移动，刷新轨迹与动画一致', () {
     for (final curve in CampusCurve.values) {
       final geometry = CurveGeometry.of(curve);
-      expect(geometry.points, hasLength(193));
+      final radius = geometry.path.getBounds().width / 2;
+      expect(radius, inInclusiveRange(.8, 1));
+      expect(geometry.path.getBounds().center, Offset.zero);
+      expect(geometry.path.computeMetrics().single.isClosed, isTrue);
+      expect(geometry.at(0).dy, closeTo(-radius, 1e-6));
+      expect(geometry.at(.25).dx, closeTo(radius, 1e-6));
+      expect(geometry.at(.5).dy, closeTo(radius, 1e-6));
+      expect(geometry.at(.75).dx, closeTo(-radius, 1e-6));
       expect(geometry.points.first, geometry.points.last);
-      for (final point in geometry.points) {
-        expect(point.dx.isFinite && point.dy.isFinite, isTrue);
-        expect(point.distance, lessThan(1.5));
+      for (final (index, point) in geometry.points.indexed) {
+        expect(point.distance, closeTo(radius, 1e-6));
+        expect(point, geometry.at(index / (geometry.points.length - 1)));
       }
       expect((geometry.at(.999999) - geometry.at(0)).distance, lessThan(.001));
       expect(geometry.at(-.2), geometry.at(.8));
-      expect(identical(geometry, CurveGeometry.of(curve)), isTrue);
+      expect(identical(geometry, CurveGeometry.of(CampusCurve.rose)), isTrue);
     }
   });
   testWidgets('数字滚动：只有变了的位滚动，倒数时新字从上方落下、旧字向下淡出；位数变少时按右对齐；减少动画直接换', (tester) async {

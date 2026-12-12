@@ -5,10 +5,8 @@ name: Challenge
 # - config.json 有改动合并到 main：只传配置（格式在 PR 的 CI 里已经由服务端 test/challenge_rules.test.ts 校验过）。
 # - 手动运行（bank 选 true）：用保密种子（relay 环境的 CHALLENGE_BANK_SEED）重出题库，先传题库、再传配置（配置可能用到新的游戏与档位）。
 #   规则改了口径、加了能进挑战的游戏、或想换一批题时手动跑一次；题库只经 rrsync 进发布目录，中转不对外提供下载。
+# 建桥版禁用上游定时任务、自动构建与发布，保留手动入口。
 on:
-  push:
-    branches: [main]
-    paths: ['challenge/config.json']
   workflow_dispatch:
     inputs:
       bank:

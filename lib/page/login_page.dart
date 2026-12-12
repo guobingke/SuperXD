@@ -97,7 +97,7 @@ class _LoginPageState extends State<LoginPage> {
 
   Future<void> _pickSchool() async {
     final schools = widget.schools;
-    if (schools == null || _busy) return;
+    if (schools == null || schools.isFixed || _busy) return;
     final picked = await pickSchool(context, schools, selected: _school?.profile.id);
     if (picked == null || !mounted) return;
     setState(() => _setSchool(picked));
@@ -272,7 +272,10 @@ class _LoginPageState extends State<LoginPage> {
                   // [人工决策-2026-12-02 18:29:56] 卡片最上面是「学校」（用户看过效果图后选定）：样子同下拉字段、行尾「›」，点了推入选择学校页
                   // （page/school_pages.dart）；切换账号页同样有。学号和密码发到所选学校的教务。
                   if (_school case final school?) ...[
-                    _SchoolField(name: school.profile.name, onTap: _busy ? null : () => unawaited(_pickSchool())),
+                    if (widget.schools?.isFixed == true)
+                      Text(school.profile.name, style: Theme.of(context).textTheme.titleMedium)
+                    else
+                      _SchoolField(name: school.profile.name, onTap: _busy ? null : () => unawaited(_pickSchool())),
                     SizedBox(height: campusFieldGap(context)),
                   ],
                   if (_gench)

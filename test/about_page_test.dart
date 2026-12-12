@@ -30,6 +30,11 @@ void main() {
     final opened = await pumpAbout(tester);
     expect(find.text('SuperXD Alpha'), findsOneWidget);
     expect(find.text('版本 1.0.0-alpha.2（3）'), findsOneWidget);
+    final maintainer = find.text('建桥版维护与适配：过冰客');
+    final author = find.text('原作者：Galaxyous');
+    expect(maintainer, findsOneWidget);
+    expect(author, findsOneWidget);
+    expect(tester.getTopLeft(maintainer).dy, lessThan(tester.getTopLeft(author).dy));
     // 名称上方有应用图标，署名可能在第一屏下面。
     expect(find.bySemanticsLabel('应用图标'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Powered&Design By Galaxyous'), 100);
@@ -41,14 +46,21 @@ void main() {
       await tester.tap(find.byTooltip('返回')); await tester.pumpAndSettle();
       expect(find.byType(AboutPage), findsOneWidget);
     }
-    await tester.tap(find.text('源代码')); await tester.pumpAndSettle();
-    await tester.tap(find.text('反馈问题')); await tester.pumpAndSettle();
-    expect(opened, [Uri.parse('https://github.com/huverse/SuperXD'), Uri.parse('https://github.com/huverse/SuperXD/issues')]);
+    for (final label in ['源代码', '反馈问题', '原项目']) {
+      await tester.scrollUntilVisible(find.text(label), 100);
+      await tester.tap(find.text(label)); await tester.pumpAndSettle();
+    }
+    expect(opened, [
+      Uri.parse('https://github.com/guobingke/SuperXD'),
+      Uri.parse('https://github.com/guobingke/SuperXD/issues/new'),
+      Uri.parse('https://github.com/huverse/SuperXD'),
+    ]);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('没有浏览器时原地提示链接，不静默失败', (tester) async {
     await pumpAbout(tester, opens: false);
+    await tester.scrollUntilVisible(find.text('源代码'), 100);
     await tester.tap(find.text('源代码')); await tester.pumpAndSettle();
     expect(find.textContaining('没有可打开链接的浏览器'), findsOneWidget);
     expect(find.textContaining(sourceRepositoryUrl), findsOneWidget);
@@ -56,11 +68,15 @@ void main() {
 
   testWidgets('开源许可页列出本项目 GPL、第三方组件，并可进入全部依赖许可', (tester) async {
     await pumpAbout(tester);
+    await tester.scrollUntilVisible(find.text('开源许可'), 100);
     await tester.tap(find.text('开源许可')); await tester.pumpAndSettle();
     expect(find.byType(ThirdPartyPage), findsOneWidget);
     expect(find.textContaining('GNU General Public License v3.0'), findsOneWidget);
     expect(find.textContaining('Maple Mono NF CN'), findsOneWidget);
-    expect(find.textContaining('math-curve-loaders'), findsOneWidget);
+    expect(find.textContaining('Galaxyous'), findsWidgets);
+    expect(find.textContaining('https://github.com/guobingke/SuperXD'), findsWidgets);
+    expect(find.textContaining('https://github.com/huverse/SuperXD'), findsWidgets);
+    expect(find.textContaining('math-curve-loaders'), findsNothing);
     // 不点进去：依赖许可页在假时钟里读 LicenseRegistry 不会结束，会拖住后面的用例；该页由 campus_glass_test 注入许可流单独测。
     expect(find.text('全部依赖许可'), findsOneWidget);
     expect(tester.takeException(), isNull);

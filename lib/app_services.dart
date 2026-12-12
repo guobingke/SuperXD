@@ -18,6 +18,11 @@ import 'package:superxd/edu/edu_plugin_package.dart';
 import 'package:superxd/edu/script_adapter.dart';
 import 'package:superxd/edu/edu_adapters.dart';
 import 'package:superxd/domain/school_profile.dart';
+import 'package:superxd/domain/account.dart';
+import 'package:superxd/domain/campus_gateway.dart';
+import 'package:superxd/domain/edu_adapter.dart';
+import 'package:superxd/domain/gateway_code.dart';
+import 'package:superxd/gateway/account_gateway.dart';
 import 'package:superxd/application/account_diagnostics.dart';
 import 'package:superxd/application/app_accounts.dart';
 import 'package:superxd/application/app_health.dart';
@@ -136,6 +141,46 @@ class AppServices {
   // 学校注册表（设备级配置，P2）：启动时加载后交给账号门面与登录页。
   final EduSchools? schools;
   EduPlugins? get eduPlugins => schools?.plugins;
+}
+
+// 建桥版前后台均使用固定注册表，不打开多校版本的配置文件或插件目录。
+EduSchools genchSchools() => EduSchools.fixed(builtinGenchSchool);
+
+// 通用适配器省略学校时会回退到青果；单校版即使未指定学校也只走建桥。
+class _GenchAdapters extends EduAdapters {
+  const _GenchAdapters() : super(schools: const [builtinGenchSchool]);
+
+  @override
+  EduAdapter create({String? source, String? schoolId, AccountAdapterBinding? binding}) =>
+      super.create(source: source, schoolId: schoolId ?? builtinGenchSchool.id, binding: binding);
+}
+
+class GenchAccountGateway extends AccountGateway {
+  GenchAccountGateway({required super.store, required EduSchools schools})
+      : super(adapters: const _GenchAdapters(), schoolBindingGuard: schools.withSchoolBinding);
+
+  // 通用网关允许离线恢复已下架的学校。单校版仅恢复来源和绑定均匹配的建桥账号，
+  // 不注销其他学校，不改活动指针，也不读写旧版凭据和未归属旧库。
+  @override
+  Future<GatewayResult<SessionView>> restoreSession() => restoreLocalSession();
+
+  @override
+  Future<GatewayResult<SessionView>> restoreLocalSession() async {
+    final identity = await store.currentIdentity();
+    if (identity != null && identity.source == builtinGenchSchool.origin) {
+      final binding = await store.bindingOf(identity);
+      if (binding?.schoolId == builtinGenchSchool.id && binding?.adapterId == genchAdapterId) {
+        return super.restoreLocalSession();
+      }
+    }
+    return const GatewayResult(
+      ok: false, source: 'local', fetchedAt: '',
+      error: GatewayError(code: GatewayCode.sessionExpired, message: '请登录建桥工作台'),
+    );
+  }
+
+  @override
+  Future<LegacyImportState> legacyImportState() async => const LegacyImportState(available: false);
 }
 
 // 随包附带的教务目录快照：直接读资源字节，不再为判断单个文件在不在而解析整份 AssetManifest。

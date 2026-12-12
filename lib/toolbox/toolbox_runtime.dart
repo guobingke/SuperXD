@@ -21,7 +21,7 @@ import 'package:superxd/toolbox/toolbox_module.dart';
 import 'package:superxd/toolbox/toolbox_resource_manager.dart';
 import 'package:superxd/toolbox/toolbox_store.dart';
 
-// 把作品分享给好友：百宝箱不感知私信，由组合根注入（为空时不显示分享入口）。
+// 仅供历史模块的独立页面测试注入；建桥版生产构造函数不提供此入口。
 typedef ToolboxVideoShare = Future<void> Function(BuildContext context, VideoShare video);
 
 // 本应用课表今天的课（学习通签到按它推断正在上的课）：百宝箱不依赖教务相关的层，由组合根注入只读回调；只在本机比对课名，不发给任何人。
@@ -63,9 +63,6 @@ typedef ToolboxQrWatch =
 // 桌面弹窗请用户确认；桌面不支持时返回 false。
 typedef ToolboxShortcutPin = Future<bool> Function(String toolId, String shortcutId);
 
-// 取电影院的片源规则包（自建中转下发、验签通过的载荷字节）：验签在 device 层，百宝箱不依赖它，由组合根注入（没配中转时为空，电影院只用本机缓存）。
-typedef ToolboxSignedFetch = Future<Uint8List> Function();
-
 // 工具注册表：组合根传入（见 toolbox_catalog.dart），框架只按 ToolboxModule 认工具，不认识任何工具的类型。
 typedef ToolboxCatalog = List<ToolboxModule> Function(ToolboxRuntime runtime);
 
@@ -73,7 +70,6 @@ class ToolboxRuntime with WidgetsBindingObserver {
   ToolboxRuntime({
     required this.catalog,
     this.resourceSpecifications = const {},
-    this.shareVideo,
     this.scanQrCode,
     this.watchQrCode,
     this.pickImage,
@@ -81,11 +77,9 @@ class ToolboxRuntime with WidgetsBindingObserver {
     this.relayUrl,
     this.campusTimetable,
     this.pinShortcut,
-    this.cinemaRules,
-    this.versionCode,
-    this.passes,
-    this.features,
-  });
+  }) : shareVideo = null,
+       passes = null,
+       features = null;
   ToolboxRuntime.testing({
     required this.catalog,
     required ToolboxStore store,
@@ -97,8 +91,6 @@ class ToolboxRuntime with WidgetsBindingObserver {
     this.pickImages,
     this.campusTimetable,
     this.pinShortcut,
-    this.cinemaRules,
-    this.versionCode,
     this.passes,
     this.features,
     // 外部已经打开好的服务（测试直接给实例）：runtime 只代为转交，不负责关闭。
@@ -123,12 +115,8 @@ class ToolboxRuntime with WidgetsBindingObserver {
   // 为空时（测试、只装了百宝箱的入口）当没有本应用课表。
   final ToolboxTimetable? campusTimetable;
   final ToolboxShortcutPin? pinShortcut;
-  final ToolboxSignedFetch? cinemaRules;
-  // 本机安装的构建号（规则包的最低客户端按它比）；为空（测试）当 0。
-  final Future<int> Function()? versionCode;
-  // 积分时长券（人工决策见 domain/pass.dart）：要用积分换时长的工具（电影院）按它拦；为空（没配中转、测试）都不拦。
+  // 仅在历史模块的独立页面测试中注入，不在生产构造函数中接入。
   final PassAccess? passes;
-  // 功能开关（domain/feature_flags.dart 登记）：工具里灰度中的一部分（如电影院的解析）按它问；为空（没配中转、测试）当都关。
   final FeatureGate? features;
   final ToolboxCatalog catalog;
   // 顶层工具；子模块挂在各自的 children 下（规则见 ToolboxModule）。
@@ -258,7 +246,7 @@ class ToolboxRuntime with WidgetsBindingObserver {
         WidgetsBinding.instance.lifecycleState == null ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     try {
-      await downloads.initialize();
+      await downloads.initialize(registeredTools: {for (final module in toolboxTree(modules)) module.id});
     } catch (error, stack) {
       await downloads.close();
       await store.close();

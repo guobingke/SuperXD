@@ -9,9 +9,6 @@ import 'package:superxd/domain/rollout.dart';
 import 'package:superxd/domain/unlock.dart';
 import 'package:superxd/theme/campus_icons.dart';
 import 'package:superxd/theme/campus_theme.dart';
-import 'package:superxd/toolbox/cinema/cinema_parse_section.dart';
-import 'package:superxd/toolbox/cinema/cinema_search_section.dart';
-import 'package:superxd/toolbox/cinema/cinema_service.dart';
 import 'package:superxd/toolbox/toolbox_catalog.dart';
 import 'package:superxd/toolbox/toolbox_models.dart';
 import 'package:superxd/toolbox/toolbox_module.dart';
@@ -97,7 +94,7 @@ void main() {
     });
     tearDown(() => fixture.close());
 
-    test('真实注册表：id 全树唯一，子模块写成「父 id.子 id」；页面路径与快捷入口路径不撞；自己摆子模块的父模块（电影院）的子模块不登记服务、资源、快捷入口与好友分享', () {
+    test('真实注册表：id 全树唯一，子模块写成「父 id.子 id」；页面路径与快捷入口路径不撞', () {
       final roots = toolboxCatalog(fixture.runtime);
       final all = toolboxTree(roots).toList();
       expect(all.map((module) => module.id).toSet(), hasLength(all.length));
@@ -117,15 +114,26 @@ void main() {
         for (final module in toolboxRoutable(roots)) ...[toolboxPath(module), for (final shortcut in module.shortcuts) '${toolboxPath(module)}/${shortcut.id}'],
       ];
       expect(paths.toSet(), hasLength(paths.length));
-      expect(paths, isNot(contains('/toolbox/cinema/search')), reason: '电影院的段落没有自己的路由');
+      expect(paths.where((path) => RegExp(r'^/toolbox/(short_video|cinema)(/|$)').hasMatch(path)), isEmpty);
       expect(all.where((module) => module.openService != null && module.clearedData.isEmpty), isEmpty, reason: '有本机数据的都写明清除会删什么');
     });
 
-    test('电影院的找片与解析是登记的两段，解析在开关 toolbox.cinema.parse 后面；电影院与生活不经开关（11-27 删掉），生活与实验室由框架列出子模块', () {
+    test('建桥版不注册、预热或打开已移除的媒体工具；保留快递与生活快捷入口', () async {
+      final runtime = ToolboxRuntime.testing(catalog: toolboxCatalog, store: fixture.store, downloads: fixture.manager);
+      await runtime.preparePreloadModules();
+      for (final id in ['cinema', 'cinema.search', 'cinema.parse', 'short_video']) {
+        expect(runtime.module(id), isNull);
+        expect(runtime.peekService<ToolboxService>(id), isNull);
+        expect(() => runtime.service<ToolboxService>(id), throwsA(isA<ToolboxException>()));
+      }
+      expect(runtime.modules.map((module) => module.id), containsAll(['chaoxing', 'express', 'life', 'lab']));
+      expect(featureFlags.where((flag) => flag.id.startsWith('toolbox.cinema')), isEmpty);
+      expect(runtime.module('express')!.shortcuts.single.label, '取件身份码');
+      expect(runtime.module('life.zhuli')!.shortcuts.single.label, '扫码洗浴');
+    });
+
+    test('生活与实验室由框架列出子模块', () {
       final roots = toolboxCatalog(fixture.runtime);
-      final cinema = roots.singleWhere((module) => module.id == CinemaService.serviceId);
-      expect((cinema.flag, toolboxVisible(cinema)), (null, true));
-      expect([for (final section in cinema.children) (section.id, section.name, section.flag)], [(CinemaSearchSection.sectionId, '找片', null), (CinemaParseSection.sectionId, '解析', cinemaParseFlag)]);
       final life = roots.singleWhere((module) => module.id == 'life');
       expect((life.name, life.flag, life.builder), ('生活', null, null));
       expect(toolboxVisible(life), isTrue);

@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
@@ -17,7 +16,6 @@ import 'package:superxd/app_shortcuts.dart';
 import 'package:superxd/application/app_moments.dart';
 import 'package:superxd/application/campus_timetable.dart';
 import 'package:superxd/device/picture_export.dart';
-import 'package:superxd/device/relay_cinema_feed.dart';
 import 'package:superxd/domain/campus_clock.dart';
 import 'package:superxd/domain/campus_gateway.dart';
 import 'package:superxd/domain/campus_log.dart';
@@ -112,10 +110,6 @@ class SuperXdApp extends StatefulWidget {
 class _SuperXdAppState extends State<SuperXdApp> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late final _playground = widget.services.playground ?? PlaygroundStore.inSupportDirectory();
   late final _toolbox = widget.services.toolbox ?? ToolboxRuntime(
-    shareVideo: switch (widget.services.social) {
-      final social? => (context, video) => showShareSheet(context, social: social, card: video),
-      null => null,
-    },
     // 课堂签到二维码、代签二维码与好友二维码共用扫码页，认不认由调用方给的 accept 决定。
     scanQrCode: (context, hint, accept, {then}) => Navigator.of(context).push<String>(
       CampusPageRoute(name: 'QrScanPage', builder: (_) => QrScanPage(hint: hint, accept: accept, then: then)),
@@ -140,15 +134,6 @@ class _SuperXdAppState extends State<SuperXdApp> with WidgetsBindingObserver, Si
     // 工具页的「添加到桌面」：入口登记在注册表里，图标与名字由快捷入口接线统一给。
     // iOS 没有「添加到桌面」的接口，不给入口。
     pinShortcut: widget.services.shortcuts == null || Platform.isIOS ? null : (toolId, shortcutId) => _shortcuts!.pin(toolId, shortcutId),
-    // 电影院的片源规则包：同一个自建中转下发、在 device 层验签（人工决策见 toolbox/cinema/cinema_service.dart 文件头）；没配中转时只用本机缓存。
-    cinemaRules: switch (relayBase()) {
-      final base? => RelayCinemaFeed(base).fetch,
-      null => null,
-    },
-    versionCode: () async => int.tryParse((await PackageInfo.fromPlatform()).buildNumber) ?? 0,
-    passes: widget.services.passes,
-    // 工具里灰度中的一部分（电影院的解析）问的功能开关，同百宝箱首页与路由用的那份。
-    features: widget.services.features,
   );
   late final AppShortcuts? _shortcuts = switch (widget.services.shortcuts) {
     final port? => AppShortcuts(
@@ -389,17 +374,15 @@ class _SuperXdAppState extends State<SuperXdApp> with WidgetsBindingObserver, Si
     if (_shortcuts?.pending.value != null) widget.services.moments?.taskLaunch();
   }
 
-  static const _warmTitleSamples = ['视频解析', '管理课程', '历史版本', '下载管理', '课表', '游乐场', '学业', '百宝箱', '隐私政策'];
+  static const _warmTitleSamples = ['通知公告', '管理课程', '历史版本', '下载管理', '课表', '游乐场', '学业', '百宝箱', '隐私政策'];
 
   static const _warmDrawerAndBodySamples = [
     '课表',
     '成绩',
     '学习通签到',
-    '电影院',
     '住理生活',
     '快递',
     '胖乖生活',
-    '视频解析',
     '游乐场',
     '学业',
     '同步记录',
@@ -440,7 +423,6 @@ class _SuperXdAppState extends State<SuperXdApp> with WidgetsBindingObserver, Si
     '清空',
     '设置',
     '全部',
-    '视频',
     '图集',
     '今天',
     '昨天',
@@ -457,7 +439,6 @@ class _SuperXdAppState extends State<SuperXdApp> with WidgetsBindingObserver, Si
     CampusIcons.download,
     CampusIcons.settings,
     CampusIcons.next,
-    CampusIcons.video,
     CampusIcons.images,
     CampusIcons.manage,
     CampusIcons.history,
@@ -468,7 +449,6 @@ class _SuperXdAppState extends State<SuperXdApp> with WidgetsBindingObserver, Si
     CampusIcons.today,
     CampusIcons.grades,
     CampusIcons.academic,
-    CampusIcons.cinema,
     CampusIcons.life,
     CampusIcons.parcel,
     CampusIcons.washer,

@@ -10,9 +10,8 @@ name: Relay health
 # 线上还没部署就绪探测（404）时退回只看 /v1/health，并留一条警告。其余同上一条。
 # [人工决策-2026-11-18 18:10:39] 中转改用 Let's Encrypt 公网 IP 证书的 HTTPS（证书 160 小时，服务器每天检查、剩 3 天续，人工决策见 server/docker-compose.yml 的 tls）：
 # RELAY_URL 是 https 时另查证书，剩不到 3 天（续期没成功）就让工作流失败、发邮件，留三天处理；连不上同样隔 30 秒试 3 次。
+# 建桥版禁用上游定时任务、自动构建与发布，保留手动入口。
 on:
-  schedule:
-    - cron: '13,43 * * * *'
   workflow_dispatch:
 
 permissions: {}

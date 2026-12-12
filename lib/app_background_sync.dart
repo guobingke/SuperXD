@@ -12,7 +12,7 @@ import 'package:workmanager/workmanager.dart';
 import 'package:superxd/app_lifecycle.dart';
 import 'package:superxd/app_session.dart';
 import 'package:superxd/local/developer_settings.dart';
-import 'package:superxd/app_services.dart' show openEduSchools, eduAdaptersOf;
+import 'package:superxd/app_services.dart' show genchSchools, GenchAccountGateway;
 import 'package:superxd/application/auto_sync.dart';
 import 'package:superxd/device/diagnostic_device.dart';
 import 'package:superxd/device/sync_notifications.dart';
@@ -21,7 +21,6 @@ import 'package:superxd/domain/campus_log.dart';
 import 'package:superxd/domain/network_policy.dart';
 import 'package:superxd/gateway/account_gateway.dart';
 import 'package:superxd/local/account_store.dart';
-import 'package:superxd/local/credential_store.dart';
 import 'package:superxd/local/diagnostic_log.dart';
 import 'package:superxd/local/legal_notice_memory.dart';
 
@@ -145,17 +144,19 @@ Future<void> _runHeadless(DateTime deadline) async {
   );
   campusLog = logs.tee(debugPrint, scrubConsole: kReleaseMode);
   final claim = HeadlessClaim();
+  final schools = genchSchools();
   try {
-    // 记住了账号的，会话过期时照常用存着的密码重新登录一次再重放（用户 11-09 允许后台自动重登，隐私政策第二节写明）。
+    // 多校版遗留任务也只认建桥绑定，不打开插件目录或其他学校的账号库。
     await headlessAutoSync(deadline, support: support, claim: claim, openGateway: () async {
       final store = await AccountStore.open();
       _release = store.release;
       final developer = await DeveloperSettings.open(File(path.join(Platform.isIOS ? path.join(support.path, 'device_only') : support.path, 'developer.json')));
       campusDiagnostics = developer.enabled;
-      final schools = await openEduSchools(support, store, developer: developer, headless: true);
-      return AccountGateway(store: store, credentials: SecureCredentialStore(), adaptersFactory: () => eduAdaptersOf(schools, deadline: deadline), schoolBindingGuard: schools.withSchoolBinding);
+      developer.dispose();
+      return GenchAccountGateway(store: store, schools: schools);
     });
   } finally {
+    schools.dispose();
     claim.close();
     _release = null;
     await logs.flush(settle: true);
@@ -180,6 +181,8 @@ Future<void> headlessAutoSync(DateTime deadline, {required Directory support, re
   }
   _cancelScripts=gateway.cancelScriptRequests;
   try {
+    // 建桥网页同步需要用户在场，后台不能触发登录或刷新。
+    if (gateway is GenchAccountGateway) return;
     if (!(await gateway.restoreLocalSession()).ok) {
       campusLog('[AutoSync] action=background skipped=no_session');
       return;

@@ -6,6 +6,24 @@ function isGenchMobileHome(page) {
   return ['我的课表', '教务系统', '常用应用'].every(label => labels.has(label));
 }
 
+// 仅定位可见的「通知公告」列表入口。标题和计数要在同一个小标题栏中，绝不打开某条公告。
+function openGenchNotices(page) {
+  if (!isGenchMobileHome(page)) return false;
+  const candidates = [...document.querySelectorAll('span,div,a,strong,h2,h3,button,b,p,i,em,label,small')]
+    .filter(el => el.offsetWidth && el.offsetHeight && getComputedStyle(el).visibility === 'visible' &&
+      /^(?:\d+条新通知|更多)$/.test(el.innerText.replace(/\s/g, '')))
+    .filter(el => ![...el.children].some(child => child.innerText?.trim() === el.innerText.trim()))
+    .filter(el => {
+      for (let parent = el.parentElement, i = 0; parent && i < 3; i++, parent = parent.parentElement) {
+        if (/^通知公告(?:\d+条新通知|更多)[›>»]?$/.test(parent.innerText.replace(/\s/g, ''))) return true;
+      }
+      return false;
+    });
+  if (candidates.length !== 1) return false;
+  candidates[0].click();
+  return true;
+}
+
 // 0 等待教学培养，1 等待抽屉，2 等待教务框架，3 可以打开课表，4 等待侧栏展开。
 // 只操作工作台上可见的两个入口，不进入 iframe 或读取登录表单。
 function advanceGenchPortal(step, page) {

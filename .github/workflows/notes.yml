@@ -4,10 +4,8 @@ name: Notes
 # developer_notes.json 经受限账号传到中转的发布目录（与发版同一个 relay 环境与账号），客户端联网拉取，不用发版。
 # 只在信（notes/*.txt）有改动时触发，改说明或工具不触发；格式在 PR 的 CI 里已经由 test/developer_notes_test.dart 校验过。手动运行同样上传当前 main 的内容。
 # 签名（人工决策见 lib/device/signed_content.dart）：签名钥在 relay 环境的机密 NOTES_SIGNING_KEY，签完用客户端源码里内置的公钥与客户端的解析代码再验一遍，对不上就停。
+# 建桥版禁用上游定时任务、自动构建与发布，保留手动入口。
 on:
-  push:
-    branches: [main]
-    paths: ['notes/*.txt']
   workflow_dispatch:
 
 permissions:

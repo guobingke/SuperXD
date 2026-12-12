@@ -111,9 +111,11 @@ void main() {
     await _open(tester);
     expect(_drawer(tester).isOpen, isTrue);
     expect(find.descendant(of: find.byTooltip('侧栏'), matching: find.byType(CampusMenuGlyph)), findsOneWidget, reason: '左上角是同 Claude 的三道横线');
-    for (final title in ['常用', '课表', '成绩', '学习通签到', '住理生活', '快递', '视频解析', '游乐场']) {
+    for (final title in ['常用', '课表', '成绩', '学习通签到', '住理生活', '快递', '游乐场']) {
       expect(find.text(title), findsOneWidget, reason: title);
     }
+    expect(find.text('视频解析'), findsNothing);
+    expect(find.text('电影院'), findsNothing);
     expect(find.text('最近'), findsNothing, reason: '还没进过任何一页');
     expect(find.text('林同学'), findsNothing, reason: '底部没有「我的」那一行（11-23 用户嫌冗余删掉）');
     await tester.tapAt(Offset(width - 12, 400));
@@ -193,10 +195,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(nav.prefs.pinned, ['/grades', '/toolbox/retired']);
     await tester.scrollUntilVisible(find.text('快递'), 120, scrollable: find.descendant(of: find.byType(QuickEditPage), matching: find.byType(Scrollable)));
+    // scrollUntilVisible 会在目标刚进入缓存区时调用 ensureVisible；下一帧才更新命中区域。
+    await tester.pumpAndSettle();
     await tester.tap(find.text('快递'));
     await tester.pumpAndSettle();
     expect(nav.prefs.pinned, ['/grades', '/toolbox/express', '/toolbox/retired']);
     await tester.scrollUntilVisible(find.text('成绩'), -120, scrollable: find.descendant(of: find.byType(QuickEditPage), matching: find.byType(Scrollable)));
+    await tester.pumpAndSettle();
     final handle = find.byType(ReorderableDragStartListener);
     // 同开屏画作播放顺序页的测法：按住把手分两步往上拖过上一张。
     final gesture = await tester.startGesture(tester.getCenter(handle.at(1)));

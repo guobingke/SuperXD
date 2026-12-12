@@ -27,7 +27,6 @@ import 'package:superxd/theme/campus_icons.dart';
 import 'package:superxd/page/today_page.dart';
 import 'package:superxd/theme/campus_theme.dart';
 import 'package:superxd/theme/campus_transitions.dart';
-import 'package:superxd/domain/share_card.dart';
 import 'package:superxd/playground/playground_catalog.dart';
 import 'package:superxd/playground/playground_page.dart';
 import 'package:superxd/playground/playground_store.dart';
@@ -50,12 +49,6 @@ GoRouter buildRouter({required AppSession session, required AppServices services
   final tools = toolbox.modules;
   // 有自己页面的工具与子模块（规则见 toolbox_module.dart 的 toolboxRoutable）。
   final pages = toolboxRoutable(tools).toList();
-  // 好友分享的卡片交给注册表里认得它的工具打开（页面层不依赖百宝箱，由这里接上；路由不认识具体工具页面）。
-  void openVideo(BuildContext context, VideoShare video) {
-    final page = toolboxTree(tools).map((tool) => tool.openShared?.call(video)).nonNulls.firstOrNull;
-    if (page == null) return;
-    Navigator.of(context, rootNavigator: true).push(CampusPageRoute<void>(name: 'SharedVideoPage', builder: (_) => page));
-  }
   final rootKey = GlobalKey<NavigatorState>();
   final generation = session.generation;
   // 课表页「去同步」：回到今天页、由今天页打开同步范围（人工决策见 today_page.dart 的 TodaySyncRequest）。
@@ -96,7 +89,7 @@ GoRouter buildRouter({required AppSession session, required AppServices services
     QuickEntry(id: 'appearance', title: '界面', icon: CampusIcons.palette, group: '设置', keywords: const ['字号', '配色', '字体', '深色', '壁纸', '玻璃'], open: (context) => push(context, 'AppearancePage', const AppearancePage())),
     QuickEntry(id: 'account', title: '教务账号', icon: CampusIcons.account, group: '设置', keywords: const ['切换账号', '退出登录', '记住账号'], open: (context) => push(context, 'AccountPage', AccountPage(session: session, name: sessionName(), schools: schools))),
     if (openAccount != null) QuickEntry(id: 'app-account', title: '应用账号', icon: CampusIcons.mainAccount, group: '设置', keywords: const ['开发者的话', '红包', '联网', '恢复码'], open: openAccount),
-    QuickEntry(id: 'about', title: '关于', icon: CampusIcons.info, group: '设置', keywords: const ['检查更新', '版本', '隐私政策', '用户协议', '开屏画作'], open: (context) => push(context, 'AboutPage', AboutPage(updates: updates, health: health, developer: developer, logs: logs, paintings: paintings))),
+    QuickEntry(id: 'about', title: '关于', icon: CampusIcons.info, group: '设置', keywords: const ['检查更新', '版本', '隐私政策', '用户协议', '过冰客', '源代码', '反馈问题'], open: (context) => push(context, 'AboutPage', AboutPage(updates: updates, health: health, developer: developer, logs: logs, paintings: paintings))),
   ];
   final quick = QuickCatalog(entries: quickEntries, defaults: _quickDefaults, changes: [?unlocks?.changes, ?features?.changes]);
   final drawerPanel = quickNav == null ? null : SideDrawerPanel(catalog: quick, nav: quickNav);
@@ -112,7 +105,6 @@ GoRouter buildRouter({required AppSession session, required AppServices services
     social: social,
     nearby: nearby,
     gateway: gateway,
-    openVideo: openVideo,
     openAccount: openAccount,
   );
   final minePage = MinePage(
@@ -242,14 +234,12 @@ GoRouter buildRouter({required AppSession session, required AppServices services
 }
 
 // 没编辑过常用时侧栏列这几个（看不见的跳过）。
-const _quickDefaults = ['/schedule', '/grades', '/toolbox/chaoxing', '/toolbox/life/zhuli', '/toolbox/express', '/toolbox/short_video', '/playground'];
+const _quickDefaults = ['/schedule', '/grades', '/toolbox/chaoxing', '/toolbox/life/zhuli', '/toolbox/express', '/playground'];
 
 // 百宝箱各工具在搜索里的别名（按工具 id）。
 const _quickAliases = {
-  'short_video': ['去水印', '下载', '抖音', '短视频'],
   'chaoxing': ['签到', '超星'],
   'express': ['取件', '驿站', '拼多多'],
-  'cinema': ['电影', '看片', '影视'],
   'life.zhuli': ['洗澡', '洗浴', '热水', '水控', '充值'],
   'lab': ['实验', '测试'],
   'lab.panache': ['手写', 'Panache', '作业', '纸张'],

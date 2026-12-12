@@ -18,8 +18,9 @@ import 'package:superxd/theme/dot_separated_text.dart';
 
 final _png = Uint8List.fromList(img.encodePng(img.Image(width: 16, height: 9)..clear(img.ColorRgb8(120, 140, 180))));
 
-const _painting = Painting(id: 'a', title: '合成画作', note: '测试说明', asset: 'assets/paintings/misty_sunrise.jpg', width: 16, height: 9, focus: .5, horizon: [0xFF8899AA, 0xFF99AABB], sky: 0xFFCCCCDD);
-const _second = Painting(id: 'b', title: '合成第二幅', note: '测试说明', asset: 'assets/paintings/riverside_tree.jpg', width: 16, height: 16, focus: .5, horizon: [0xFF8899AA], sky: 0xFFCCCCDD);
+// 通用画廊测试借用应用图标作占位图，不依赖上游开屏画作。
+const _painting = Painting(id: 'a', title: '合成画作', note: '测试说明', asset: 'assets/app_icon.png', width: 16, height: 9, focus: .5, horizon: [0xFF8899AA, 0xFF99AABB], sky: 0xFFCCCCDD);
+const _second = Painting(id: 'b', title: '合成第二幅', note: '测试说明', asset: 'assets/app_icon.png', width: 16, height: 16, focus: .5, horizon: [0xFF8899AA], sky: 0xFFCCCCDD);
 
 // 记下应用建了几次：开屏溶解、从树上拿掉时下面的应用不能重建（不靠 GlobalKey，那个换了父节点也保留状态）。
 class _Probe extends StatefulWidget {
@@ -284,7 +285,7 @@ void main() {
       }
     });
     await tester.pump();
-    expect(saved, ['SuperXD-合成画作.jpg']);
+    expect(saved, ['SuperXD-合成画作.png']);
     expect(find.text('保存中'), findsOneWidget);
     gate.complete(true);
     // 存完要真实 IO 删临时文件：等界面变成「已保存」。以前固定等 50ms，慢的 CI 上还没删完（10-31 main CI 偶发红）。

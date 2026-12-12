@@ -76,7 +76,7 @@ class ToolboxDownloadManager extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> initialize() async {
+  Future<void> initialize({Set<String>? registeredTools}) async {
     await directory.create(recursive: true);
     for (final item in await store.downloads()) {
       _downloads[item.id] = item;
@@ -104,6 +104,11 @@ class ToolboxDownloadManager extends ChangeNotifier {
       final item = _downloads[snapshot.id]!;
       if (item.terminal) {
         await _clean(item);
+        continue;
+      }
+      // 升级后工具可能已移除。启动队列或恢复保存之前先取消，避免继续提交旧请求。
+      if (registeredTools != null && !registeredTools.contains(item.toolId)) {
+        await cancel(item.id, dispatch: false);
         continue;
       }
       if (item.createdAt.isBefore(

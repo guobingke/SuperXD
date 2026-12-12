@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 
 import 'package:superxd/domain/campus_gateway.dart';
 import 'package:superxd/domain/campus_log.dart';
+import 'package:superxd/gateway/account_access.dart';
+import 'package:superxd/page/gench_notices.dart';
 import 'package:superxd/page/conversation_page.dart';
 import 'package:superxd/page/friend_add_page.dart';
 import 'package:superxd/page/nearby_page.dart';
@@ -28,8 +30,7 @@ import 'package:superxd/theme/campus_theme.dart';
 import 'package:superxd/theme/campus_transitions.dart';
 import 'package:superxd/theme/scroll_edge_fade.dart';
 
-// 消息页：私信。私信是功能性的：只有好友之间的分享卡片，没有文字聊天。
-// [人工决策-2026-10-19 17:55:48] 去掉还没接入的「通知」分段，消息页只放私信，等真有通知来源再加回（用户选定：一直空着的入口像功能坏了）。
+// 建桥版使用校方公告和面对面分享，不启动私信收件箱。
 class MessagePage extends StatefulWidget {
   const MessagePage({super.key, this.social, this.nearby, this.gateway, this.openVideo, this.openAccount, this.scan = scanInviteWithCamera});
   // 为空表示本次运行未接入私信（测试或未配置中转服务）。
@@ -49,6 +50,7 @@ class _MessagePageState extends State<MessagePage> {
   bool _visible = false;
   Duration? _lastAutoRefreshAt;
 
+  bool get _notices => widget.gateway is AccountAccess && (widget.gateway as AccountAccess).isGenchLocal;
   SocialService get _social => widget.social!;
 
   // 分支重新可见时拉一次信箱并核对好友列表（被对方解除的标出来）；平时的新消息由服务的前台长轮询送达。
@@ -58,7 +60,7 @@ class _MessagePageState extends State<MessagePage> {
     super.didChangeDependencies();
     final visible = TickerMode.valuesOf(context).enabled;
     // 刷新会同步通知监听者，不能在构建期间发起，放到这一帧之后。
-    if (visible && !_visible && widget.social != null) {
+    if (visible && !_visible && !_notices && widget.social != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
         await waitForCampusRouteSettle(context);
@@ -135,7 +137,7 @@ class _MessagePageState extends State<MessagePage> {
         icon: const CampusIcon(CampusIcons.nearby),
         onPressed: () => Navigator.of(context, rootNavigator: true).push(CampusPageRoute<void>(name: 'NearbyPage', builder: (_) => NearbyPage(nearby: nearby, gateway: widget.gateway, openVideo: widget.openVideo))),
       )),
-      Expanded(child: social == null
+      Expanded(child: _notices ? const GenchNotices() : social == null
           ? const _CenteredText('当前版本未配置私信服务')
           : ListenableBuilder(listenable: social, builder: (context, _) => switch (social.status) {
               SocialStatus.loading => const Center(child: CampusLoading(label: '读取私信')),

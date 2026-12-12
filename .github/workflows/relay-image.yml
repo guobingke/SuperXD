@@ -5,12 +5,8 @@ name: Relay image
 # 同时推 GHCR 作备选。没选「服务器上现场 docker build」（1.6GB 内存的生产机上约 6 分钟、占内存）与「流水线直接登录服务器部署」：
 # 部署仍由人工在用户当次授权后执行，流水线不接触生产机。部署与回滚步骤见 server/README.md「部署」。
 # PR 改了 server 目录也跑一遍构建与试运行（不导出、不推送），镜像构建坏了合并前就能看到。
+# 建桥版禁用上游定时任务、自动构建与发布，保留手动入口。
 on:
-  push:
-    branches: [main]
-    paths: ['server/**', '.github/workflows/relay-image.yml']
-  pull_request:
-    paths: ['server/**', '.github/workflows/relay-image.yml']
   workflow_dispatch:
 
 permissions:

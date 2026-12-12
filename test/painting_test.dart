@@ -33,17 +33,14 @@ Map<String, Object?> _entry(String id, {String? sky}) => {
 };
 
 void main() {
-  test('随安装包的清单读得出来：每幅的图片都在、尺寸与文件一致、id 不重复', () {
-    final paintings = decodePaintings(File(paintingManifest).readAsStringSync());
-    expect(paintings, isNotEmpty);
-    expect(paintings.map((painting) => painting.id).toSet(), hasLength(paintings.length));
-    for (final painting in paintings) {
-      expect(File(painting.asset).existsSync(), isTrue, reason: painting.asset);
-      expect(painting.horizon, isNotEmpty);
-      expect(painting.title, isNotEmpty);
+  test('建桥版不分发上游开屏画作，启动不加载画作库', () {
+    expect(File('pubspec.yaml').readAsStringSync(), isNot(contains('assets/paintings/')));
+    final main = File('lib/main.dart').readAsStringSync();
+    expect(main, isNot(contains('PaintingLibrary.open')));
+    expect(main, isNot(contains('PaintingSplash')));
+    for (final name in ['misty_sunrise.jpg', 'riverside_tree.jpg', 'starry_night.jpg']) {
+      expect(File('assets/paintings/$name').existsSync(), isFalse, reason: name);
     }
-    // pubspec 登记了整个画作目录，加画不用改 pubspec。
-    expect(File('pubspec.yaml').readAsStringSync(), contains('- assets/paintings/'));
   });
 
   test('清单逐项校验：颜色、文件名、重复 id 不对就整份报错', () {

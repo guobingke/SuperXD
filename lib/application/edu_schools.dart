@@ -22,7 +22,20 @@ class EduSchools extends ChangeNotifier {
   }) : builtins = List.unmodifiable(builtins),
        _systems = List.unmodifiable(systems),
        _lock = mutationLock ?? Lock();
-  final EduSchoolMemory memory;
+  // 单校应用不读写多校版本的自填地址、最近选择或插件配置。
+  EduSchools.fixed(SchoolProfile school)
+    : memory = null,
+      builtins = List.unmodifiable([school]),
+      bindingCount = _noCustomBindings,
+      _systems = [builtinEduSystems.singleWhere((s) => s.adapterId == school.adapterId && !s.supportsCustomAddress)],
+      plugins = null,
+      _lock = Lock() {
+    _loaded = true;
+  }
+
+  static Future<int> _noCustomBindings(String _) async => 0;
+  final EduSchoolMemory? memory;
+  bool get isFixed => memory == null;
   final List<SchoolProfile> builtins;
   final SchoolBindingCount bindingCount;
   final List<EduSystemInfo> _systems;
@@ -206,6 +219,8 @@ class EduSchools extends ChangeNotifier {
   }
 
   Future<void> load() => _loading ??= _lock.synchronized(() async {
+    final memory = this.memory;
+    if (memory == null) return;
     final saved = await memory.load();
     final custom = <SchoolProfile>[];
     for (final profile in saved.custom) {
@@ -404,7 +419,7 @@ class EduSchools extends ChangeNotifier {
       _lock.synchronized(() async {
         if (!_loaded) return '学校列表尚未加载';
         if (byId(id) == null) return '找不到这所学校';
-        if (_state.lastSelectedSchoolId == id) return null;
+        if (isFixed || _state.lastSelectedSchoolId == id) return null;
         return await _save(
               EduSchoolMemoryState(
                 custom: _state.custom,
@@ -416,6 +431,8 @@ class EduSchools extends ChangeNotifier {
       });
 
   Future<bool> _save(EduSchoolMemoryState state) async {
+    final memory = this.memory;
+    if (memory == null) return false;
     try {
       await memory.save(state);
       _state = state;

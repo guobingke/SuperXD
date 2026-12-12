@@ -71,6 +71,7 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   Future<void> _load() async {
+    if (widget.schools?.isFixed == true) return;
     var remembered = false, legacy = false;
     try { remembered = await widget.session.gateway.isRemembered(); }
     catch (error, stack) { campusLog('[RememberAccount] action=read errorType=${error.runtimeType}\n$stack'); }
@@ -182,6 +183,7 @@ class _AccountPageState extends State<AccountPage> {
   // 改上一条的写法（用户看过效果图 mock/acct_version_compare.png 后选方案 A）：版本下面一行灰字「下次同步换成 x」（主版本不同再写要重新登录）；
   // 上一版正是账号在用的那版时，「回滚到」写成「继续用 x」，确认框写下次同步不换；上一版更新时写「换成 x」（eduRollbackLabel）。
   List<Widget> _adapterRows(EduSchools schools) {
+    if (schools.isFixed) return const [];
     final colors = CampusPalette.of(context);
     final secondary = TextStyle(fontSize: CampusFontSize.secondary, color: colors.onSurfaceVariant);
     final gateway = widget.session.gateway;
@@ -226,7 +228,11 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   Future<void> _logout() async {
-    final confirmed = await showCampusConfirm(context, title: '退出登录？', message: '清除本机登录态和此账号保存的自动登录凭据，当前课表和自定义修改保留。', action: '退出', destructive: true);
+    final confirmed = await showCampusConfirm(context, title: '退出登录？',
+      message: widget.session.gateway.isGenchLocal
+          ? '本机课表和成绩会保留。退出应用内账号不会注销校方网页。'
+          : '清除本机登录态和此账号保存的自动登录凭据，当前课表和自定义修改保留。',
+      action: '退出', destructive: true);
     if (!mounted || !confirmed) return;
     setState(() => _busy = true);
     try {

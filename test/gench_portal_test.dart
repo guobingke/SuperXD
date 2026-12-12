@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:superxd/page/gench_webview.dart';
+import 'package:superxd/page/gench_notices.dart';
 import 'package:superxd/theme/campus_theme.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
@@ -38,12 +39,13 @@ class _View extends PlatformWebViewWidget {
 
 class _Delegate extends PlatformNavigationDelegate {
   _Delegate(super.params) : super.implementation();
+  late NavigationRequestCallback navigate;
   late PageEventCallback start;
   late PageEventCallback end;
   @override
   Future<void> setOnNavigationRequest(
     NavigationRequestCallback callback,
-  ) async {}
+  ) async => navigate = callback;
   @override
   Future<void> setOnPageStarted(PageEventCallback callback) async =>
       start = callback;
@@ -59,6 +61,11 @@ class _Controller extends PlatformWebViewController {
   final requests = <String>[];
   final scripts = <String>[];
   Object reply = 0;
+  int backs = 0;
+  @override
+  Future<bool> canGoBack() async => true;
+  @override
+  Future<void> goBack() async => backs++;
   @override
   Future<void> setJavaScriptMode(JavaScriptMode mode) async {}
   @override
@@ -81,6 +88,7 @@ void main() {
   const mobile = 'https://my.gench.edu.cn/FAP5.Portal/mobile.html?rnd=123';
   Future<_Platform> open(
     WidgetTester tester, {
+    bool notices = false,
     bool grades = false,
     ValueChanged<GenchTransfer?>? onDone,
   }) async {
@@ -109,7 +117,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: campusTheme(),
-        home: onDone == null
+        home: notices
+            ? const Scaffold(body: GenchNotices())
+            : onDone == null
             ? GenchWebView(grades: grades)
             : Builder(
                 builder: (context) => TextButton(
@@ -136,6 +146,67 @@ void main() {
     expect(platform.web.requests, ['https://my.gench.edu.cn/']);
     return platform;
   }
+
+  testWidgets('公告只在手机工作台定位一次，认证页不运行脚本，刷新重回列表', (tester) async {
+    final platform = await open(tester, notices: true);
+    final web = platform.web;
+    platform.finish(identity);
+    await tester.pump();
+    expect(web.scripts, isEmpty);
+    expect(
+      await platform.navigation.navigate(
+        NavigationRequest(url: 'https://example.org/', isMainFrame: true),
+      ),
+      NavigationDecision.prevent,
+    );
+    expect(
+      await platform.navigation.navigate(
+        NavigationRequest(url: mobile, isMainFrame: true),
+      ),
+      NavigationDecision.navigate,
+    );
+    web.reply = true;
+    platform.finish(mobile);
+    await tester.pump();
+    expect(web.scripts.single, contains('openGenchNotices(location)'));
+    platform.finish(mobile);
+    await tester.pump();
+    expect(web.scripts, hasLength(1));
+    await tester.tap(find.byTooltip('刷新公告'));
+    await tester.pump();
+    expect(web.requests, [genchPortal, genchPortal]);
+    platform.finish(mobile);
+    await tester.pump();
+    expect(web.scripts, hasLength(2));
+    await tester.tap(find.byTooltip('返回校方上一页'));
+    await tester.pump();
+    expect(web.backs, 1);
+  });
+
+  testWidgets('公告返回时取消尚未完成的自动定位', (tester) async {
+    final platform = await open(tester, notices: true);
+    platform.finish(mobile);
+    await tester.pump();
+    await tester.tap(find.byTooltip('返回校方上一页'));
+    await tester.pump();
+    platform.finish(mobile);
+    await tester.pump(const Duration(seconds: 1));
+    expect(platform.web.scripts, hasLength(1));
+  });
+
+  testWidgets('公告加载超时可重试，页面变化时保留手动入口', (tester) async {
+    final platform = await open(tester, notices: true);
+    await tester.pump(const Duration(seconds: 26));
+    await tester.tap(find.text('重试'));
+    await tester.pump();
+    expect(platform.web.requests, hasLength(2));
+    platform.finish(mobile);
+    for (int i = 0; i < 14; i++) {
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+    expect(find.textContaining('请点'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   for (final skip in [false, true]) {
     testWidgets(skip ? '成绩未公布时用户可主动只存课表' : '联合读取成功只返回一份已核对的数据', (tester) async {

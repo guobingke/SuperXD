@@ -278,6 +278,41 @@ void main() {
     expect(fixture.transfer.enqueueCount, 2);
   });
 
+  test('升级后取消已移除工具的下载，不再请求或保存，保留其它工具队列', () async {
+    final now = DateTime.now().toUtc();
+    for (final tool in ['short_video', 'cinema', 'express']) {
+      await fixture.store.putDownload(ToolboxDownload(
+        id: tool,
+        toolId: tool,
+        kind: ToolboxDownloadKind.video,
+        filename: '$tool.part',
+        createdAt: now,
+        updatedAt: now,
+        state: ToolboxDownloadState.queued,
+        submitted: tool == 'cinema',
+        url: Uri.parse('https://example.com/$tool'),
+      ));
+    }
+    final transfer = FakeTransfer();
+    final restored = ToolboxDownloadManager(
+      store: fixture.store,
+      transfer: transfer,
+      publisher: fixture.publisher,
+      directory: fixture.manager.directory,
+      resources: fixture.resources,
+    );
+    addTearDown(restored.close);
+    await restored.initialize(registeredTools: {'express'});
+    await restored.resume();
+    expect(transfer.enqueueCount, 1);
+    expect(transfer.records.keys, contains('express'));
+    for (final id in ['short_video', 'cinema']) {
+      expect(restored.byId(id)!.state, ToolboxDownloadState.cancelled);
+      expect(restored.byId(id)!.url, isNull);
+    }
+    expect(fixture.publisher.calls, 0);
+  });
+
   test('保存中崩溃重启按任务ID发布，已有公共文件不重复创建', () async {
     final now = DateTime.now().toUtc();
     final record = ToolboxDownload(

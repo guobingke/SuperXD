@@ -7,10 +7,8 @@ name: Release
 # 合并升版本 PR 即触发；应用内更新说明取自 CHANGELOG 版本节的「### 更新说明」。
 # [人工决策-2026-10-22 18:59:16] 全自动发版（用户选定，替代原「仍要维护者网页批准一次」）：release 环境去掉必需审批人、保留只限受保护分支，
 # 合并升版本 PR 即自动构建与发布；发版的关口是合并本身（升版本 PR 只在维护者明确要求发版时开）。
+# 建桥版禁用上游定时任务、自动构建与发布，保留手动入口。
 on:
-  push:
-    branches: [main]
-    paths: [pubspec.yaml]
   workflow_dispatch:
     inputs:
       dry_run:

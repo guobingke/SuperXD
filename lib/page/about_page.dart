@@ -10,11 +10,11 @@ import 'package:superxd/application/app_health.dart';
 import 'package:superxd/application/app_updates.dart';
 import 'package:superxd/domain/app_update.dart';
 import 'package:superxd/domain/campus_log.dart';
+import 'package:superxd/domain/gench_edition.dart';
 import 'package:superxd/domain/painting.dart';
 import 'package:superxd/local/developer_settings.dart';
 import 'package:superxd/local/diagnostic_log.dart';
 import 'package:superxd/page/app_update_dialog.dart';
-import 'package:superxd/page/app_feedback_dialog.dart';
 import 'package:superxd/page/developer_page.dart';
 import 'package:superxd/page/licenses_page.dart';
 import 'package:superxd/page/paintings_page.dart';
@@ -25,7 +25,7 @@ import 'package:superxd/theme/campus_surface.dart';
 import 'package:superxd/theme/campus_transitions.dart';
 import 'package:superxd/theme/scroll_edge_fade.dart';
 
-const sourceRepositoryUrl = 'https://github.com/huverse/SuperXD';
+export 'package:superxd/domain/gench_edition.dart' show sourceRepositoryUrl;
 
 PackageInfo? _cachedPackageInfo;
 
@@ -82,10 +82,6 @@ class _AboutPageState extends State<AboutPage> {
       campusLog('[About] action=openUrl errorType=${error.runtimeType}\n$stack');
     }
     if (!opened && mounted) await showCampusNotice(context, '没有可打开链接的浏览器。\n$url');
-  }
-
-  Future<void> _feedback(AppHealth health) async {
-    if (await showAppFeedback(context, health) == true && mounted) showCampusToast(context, '收到了，谢谢');
   }
 
   // 手动检查：已查到新版或正在下载时直接打开更新弹窗；否则先查，查到再弹，查不到在行尾说明。
@@ -164,8 +160,7 @@ class _AboutPageState extends State<AboutPage> {
               final info = snapshot.data;
               return Column(children: [
                 // [人工决策-2026-10-19 18:51:59] 名称上方放应用图标（用户从只有名称、应用图标、XD 字标三种实物中选定，同 iOS、鸿蒙的关于页）。
-                // 图是测试期临时图标，用途写在开源许可第五节；正式版换原创图标时 assets/app_icon.webp 与启动图标一起换（11-18 起两者都是无损 WebP，像素同原 PNG）。
-                ClipRRect(borderRadius: BorderRadius.circular(20), child: Image.asset('assets/app_icon.webp', width: 80, height: 80, cacheWidth: (80 * MediaQuery.devicePixelRatioOf(context)).round(), semanticLabel: '应用图标')),
+                ClipRRect(borderRadius: BorderRadius.circular(20), child: Image.asset('assets/app_icon.png', width: 80, height: 80, cacheWidth: (80 * MediaQuery.devicePixelRatioOf(context)).round(), semanticLabel: '应用图标')),
                 const SizedBox(height: 16),
                 Text(info?.appName ?? 'SuperXD', style: Theme.of(context).textTheme.headlineMedium),
                 const SizedBox(height: 8),
@@ -174,6 +169,10 @@ class _AboutPageState extends State<AboutPage> {
                   onTap: _tapVersion,
                   child: Text(info == null ? ' ' : '版本 ${info.version}（${info.buildNumber}）', style: TextStyle(fontSize: 14, color: colors.onSurfaceVariant)),
                 ),
+                const SizedBox(height: 16),
+                Text('建桥版维护与适配：$genchMaintainer', textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 4),
+                Text('原作者：$upstreamAuthor', textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: colors.onSurfaceVariant)),
               ]);
             },
           )),
@@ -195,7 +194,7 @@ class _AboutPageState extends State<AboutPage> {
             ListenableBuilder(
               listenable: health,
               builder: (context, _) => health.feedbackOpen
-                  ? Padding(padding: const EdgeInsets.only(bottom: 16), child: CampusSurface(padding: const EdgeInsets.symmetric(vertical: 8), child: row(CampusIcons.thumbsUp, '新版本反馈', () => _feedback(health))))
+                  ? Padding(padding: const EdgeInsets.only(bottom: 16), child: CampusSurface(padding: const EdgeInsets.symmetric(vertical: 8), child: row(CampusIcons.thumbsUp, '新版本反馈', () => _open(feedbackIssueUrl), external: true)))
                   : const SizedBox.shrink(),
             ),
           CampusSurface(padding: const EdgeInsets.symmetric(vertical: 8), child: Column(children: [
@@ -211,7 +210,8 @@ class _AboutPageState extends State<AboutPage> {
           CampusSurface(padding: const EdgeInsets.symmetric(vertical: 8), child: Column(children: [
             row(CampusIcons.info, '开源许可', () => Navigator.push(context, CampusPageRoute<void>(name: 'ThirdPartyPage', builder: (context) => const ThirdPartyPage()))),
             row(CampusIcons.sourceCode, '源代码', () => _open(sourceRepositoryUrl), external: true),
-            row(CampusIcons.feedback, '反馈问题', () => _open('$sourceRepositoryUrl/issues'), external: true),
+            row(CampusIcons.feedback, '反馈问题', () => _open(feedbackIssueUrl), external: true),
+            row(CampusIcons.sourceCode, '原项目', () => _open(upstreamRepositoryUrl), external: true),
           ])),
           if (widget.developer case final developer?)
             if (widget.logs case final logs?)

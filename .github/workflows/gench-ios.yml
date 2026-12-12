@@ -1,0 +1,151 @@
+name: 建桥版 iOS 未签名包
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 与 Android 一致的版本名（不带 v）
+        type: string
+        required: true
+        default: '1.0.0-gench.2'
+      build_number:
+        description: 与 Android 一致的构建号
+        type: string
+        required: true
+        default: '54'
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+  BUILD_NUMBER: ${{ inputs.build_number }}
+  IPA: SuperXD-${{ inputs.version }}-ios-unsigned.ipa
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 60
+    outputs:
+      artifact: ${{ steps.package.outputs.artifact }}
+    steps:
+      - name: 核对版本参数
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-gench\.[0-9]+$ ]]
+          [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]{0,8}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.47.2'
+          channel: stable
+      - run: flutter pub get --enforce-lockfile
+      # iOS 的短版本号用三段数字；完整版本保留在标签、文件名和 Artifact 名中。
+      # Runner 与 CourseWidgets 共用 Flutter 生成的版本和构建号。
+      - name: 构建 production 真机包
+        run: |
+          bash tool/ci_native_retry.sh flutter build ios --release --no-codesign --no-pub \
+            --flavor production --build-name="${VERSION%%-*}" --build-number="$BUILD_NUMBER"
+      - name: 核对主应用、小组件并打包
+        id: package
+        run: |
+          set -euo pipefail
+          app=build/ios/iphoneos/Runner.app
+          check_bundle() {
+            local plist="$1/Info.plist"
+            [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" == "$2" ]]
+            [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" == "${VERSION%%-*}" ]]
+            [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")" == "$BUILD_NUMBER" ]]
+          }
+          check_bundle "$app" com.superxd.superxd
+          check_bundle "$app/PlugIns/CourseWidgets.appex" com.superxd.superxd.CourseWidgets
+          mkdir -p build/gench-ios/Payload
+          cp -R "$app" build/gench-ios/Payload/
+          cd build/gench-ios
+          zip -qry "$IPA" Payload
+          shasum -a 256 "$IPA" > "$IPA.sha256"
+          echo "artifact=gench-ios-$VERSION-$BUILD_NUMBER-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ steps.package.outputs.artifact }}
+          path: |
+            build/gench-ios/*.ipa
+            build/gench-ios/*.ipa.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      # 依赖漂移时保留可下载的测试包，但不写入草稿。
+      - name: 核对依赖锁文件
+        run: |
+          set -euo pipefail
+          changed=$(git status --porcelain --untracked-files=all -- pubspec.lock ios/Podfile.lock ':(glob)ios/**/Package.resolved')
+          if [[ -n "$changed" ]]; then
+            echo "::error::依赖锁文件被改写，请先核对版本。"
+            echo "$changed"
+            exit 1
+          fi
+
+  draft:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency: gench-ios-draft-${{ inputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: dist
+      - name: 核对校验文件
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          sha256sum "$IPA" | cmp - "$IPA.sha256"
+      # 此作业不检出代码，不建标签、不改现有附件、不发布。标签须事先指向本次提交。
+      - name: 仅向对应标签的草稿添加附件
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          repo="repos/$GITHUB_REPOSITORY"
+          check_tag() {
+            local ref
+            ref=$(gh api "$repo/git/ref/tags/$tag" --jq '.object')
+            while [[ $(jq -r .type <<< "$ref") == tag ]]; do
+              ref=$(gh api "$repo/git/tags/$(jq -r .sha <<< "$ref")" --jq '.object')
+            done
+            jq -e --arg sha "$GITHUB_SHA" '.type == "commit" and .sha == $sha' <<< "$ref" >/dev/null ||
+              { echo "::error::$tag 未指向本次 main 提交，未上传。"; exit 1; }
+          }
+          check_tag
+          # 按标签查找时也必须包括草稿；不把请求失败当成“尚无 Release”。
+          matches=$(gh api --paginate "$repo/releases?per_page=100" |
+            jq -sc --arg tag "$tag" '[.[][] | select(.tag_name == $tag)]')
+          if jq -e 'any(.[]; .draft == false)' <<< "$matches" >/dev/null; then
+            echo "::notice::$tag 已发布，仅保留 Actions 产物。"
+            exit 0
+          fi
+          case $(jq length <<< "$matches") in
+            0) id=$(gh api "$repo/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
+                 -f name="SuperXD $VERSION" -F draft=true -F prerelease=true --jq '.id') ;;
+            1) id=$(jq -r '.[0].id' <<< "$matches") ;;
+            *) echo "::error::同名草稿不唯一，请手动核对。"; exit 1 ;;
+          esac
+          [[ "$id" =~ ^[0-9]+$ ]]
+          for file in "$IPA" "$IPA.sha256"; do
+            check_tag
+            # 锁定 Release ID，上传前重新检查仍是草稿。绝不覆盖或删除已有附件。
+            gh api "$repo/releases/$id" | jq -e --arg tag "$tag" --arg file "$file" --arg sum "$IPA.sha256" '
+              .draft == true and .tag_name == $tag and all(.assets[]; .name != $file and .name != $sum)
+            ' >/dev/null || { echo "::error::草稿状态已变，或已有同名包或校验文件。"; exit 1; }
+            curl --fail-with-body --silent --show-error --output /dev/null \
+              -H "Authorization: Bearer $GH_TOKEN" -H 'Content-Type: application/octet-stream' \
+              --data-binary "@$file" "https://uploads.github.com/$repo/releases/$id/assets?name=$file"
+          done

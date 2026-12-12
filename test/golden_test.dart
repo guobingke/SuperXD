@@ -126,7 +126,7 @@ void main() {
       unawaited(router.push('/toolbox'));
       await _expectGolden(tester, 'toolbox_$suffix');
       // 卡片左滑露出「清除数据」等按钮（flutter_slidable）。
-      await tester.drag(find.text('视频解析'), const Offset(-240, 0));
+      await tester.drag(find.text('学习通签到'), const Offset(-240, 0));
       await _expectGolden(tester, 'toolbox_swiped_$suffix');
       await tester.pumpWidget(const SizedBox());
       session.dispose();

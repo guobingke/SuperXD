@@ -18,6 +18,7 @@ import 'package:superxd/domain/rollout.dart';
 import 'package:superxd/local/app_health_memory.dart';
 import 'package:superxd/local/rollout_memory.dart';
 import 'package:superxd/page/about_page.dart';
+import 'package:superxd/page/app_feedback_dialog.dart';
 import 'package:superxd/theme/campus_theme.dart';
 
 import '../tool/rollout_config.dart';
@@ -311,15 +312,30 @@ void main() {
   });
 
   group('关于页', () {
-    testWidgets('装了新版本 14 天内有「新版本反馈」：选好或不好才能提交，提交后提示并收起入口；失败原地写原因', (tester) async {
+    testWidgets('新版本反馈打开建桥版公开 Issue，不向上游提交反馈', (tester) async {
       final client = _Client();
       final memory = FileAppHealthMemory.memory();
       final health = AppHealth(memory: memory, channel: 'alpha', platform: 'android', versionCode: 30, client: client, clock: () => _noon(11, 16));
       await health.markActive();
       final info = PackageInfo(appName: 'SuperXD', packageName: 'p', version: '1', buildNumber: '30');
-      await tester.pumpWidget(MaterialApp(theme: campusTheme(), home: AboutPage(packageInfo: Future.value(info), health: health)));
+      final opened = <Uri>[];
+      await tester.pumpWidget(MaterialApp(theme: campusTheme(), home: AboutPage(
+        packageInfo: Future.value(info), health: health,
+        openUrl: (url) async { opened.add(url); return true; },
+      )));
       await tester.pumpAndSettle();
       await tester.tap(find.text('新版本反馈'));
+      await tester.pumpAndSettle();
+      expect(opened, [Uri.parse('https://github.com/guobingke/SuperXD/issues/new')]);
+      expect(client.feedbacks, isEmpty);
+    });
+
+    testWidgets('原反馈弹窗选好或不好才能提交，失败原地写原因，提交成功后关闭', (tester) async {
+      final client = _Client();
+      final health = AppHealth(memory: FileAppHealthMemory.memory(), channel: 'alpha', platform: 'android', versionCode: 30, client: client, clock: () => _noon(11, 16));
+      await health.markActive();
+      await tester.pumpWidget(MaterialApp(theme: campusTheme(), home: const Scaffold()));
+      final submitted = showAppFeedback(tester.element(find.byType(Scaffold)), health);
       await tester.pumpAndSettle();
       expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '提交')).onPressed, isNull);
       await tester.tap(find.text('不好用'));
@@ -333,9 +349,8 @@ void main() {
       await tester.tap(find.text('提交'));
       await tester.pumpAndSettle();
       expect(client.feedbacks.single, (good: false, text: '启动慢', versionCode: 30));
-      expect(find.text('收到了，谢谢'), findsOneWidget);
-      expect(find.text('新版本反馈'), findsNothing);
-      await tester.pump(const Duration(seconds: 5));
+      expect(await submitted, isTrue);
+      expect(health.feedbackOpen, isFalse);
     });
   });
 }

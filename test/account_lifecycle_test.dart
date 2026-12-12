@@ -60,7 +60,6 @@ import 'package:superxd/theme/campus_theme.dart';
 import 'package:superxd/toolbox/express/express_page.dart';
 import 'package:superxd/toolbox/express/express_service.dart';
 import 'package:superxd/toolbox/express/express_vault.dart';
-import 'package:superxd/toolbox/short_video/short_video_page.dart';
 import 'package:superxd/toolbox/toolbox_catalog.dart';
 import 'package:superxd/toolbox/toolbox_runtime.dart';
 import 'package:superxd/toolbox/toolbox_page.dart';
@@ -78,14 +77,9 @@ void main() {
     await tester.tap(find.text('百宝箱'));
     await tester.pumpAndSettle();
     expect(find.byType(ToolboxPage), findsOneWidget);
-    await tester.tap(find.text('视频解析'));
-    for(var tick=0;tick<100&&find.byType(TextField).evaluate().isEmpty;tick++){
-      await tester.runAsync(()=>Future<void>.delayed(const Duration(milliseconds:10)));
-      await tester.pump(const Duration(milliseconds:16));
-    }
-    await tester.pumpAndSettle();
-    expect(find.byType(ShortVideoPage), findsOneWidget);
-    GoRouter.of(tester.element(find.byType(ShortVideoPage))).go('/schedule');
+    expect(find.text('视频解析'), findsNothing);
+    expect(find.text('电影院'), findsNothing);
+    GoRouter.of(tester.element(find.byType(ToolboxPage))).go('/schedule');
     await tester.pumpAndSettle();
     expect(find.byType(LoginPage), findsOneWidget);
     expect(find.byType(SchedulePage), findsNothing);

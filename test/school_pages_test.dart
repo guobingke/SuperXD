@@ -46,6 +46,11 @@ class _LoginAccounts extends FixtureAccounts {
   @override
   SchoolProfile? get activeSchool => school;
   @override
+  AccountAdapterBinding? get activeAdapterBinding {
+    final active = school;
+    return active == null ? null : AccountAdapterBinding(schoolId: active.id, adapterId: active.adapterId, adapterVersion: '1');
+  }
+  @override
   Future<GatewayResult<LoginView>> loginRemembered(String account, String password, {required bool remember, String? schoolId}) async {
     schoolIds.add(schoolId);
     return const GatewayResult(ok: false, source: 'edu', fetchedAt: 'stamp', error: GatewayError(code: 'LOGIN_FAILED', message: '合成登录失败'));
@@ -78,6 +83,31 @@ Future<void> _tapText(WidgetTester tester, String text) async {
 }
 
 void main() {
+  testWidgets('建桥单校登录和切换账号均显示静态校名，不再提供选校和自填入口', (tester) async {
+    final schools = genchSchools();
+    addTearDown(schools.dispose);
+    final accounts = await _pumpLogin(tester, schools);
+    final session = AppSession(accounts);
+    addTearDown(session.dispose);
+    for (final switching in [false, true]) {
+      if (switching) {
+        await tester.pumpWidget(MaterialApp(theme: campusTheme(), home: LoginPage(
+          gateway: accounts, session: session, schools: schools, switching: true,
+        )));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('上海建桥学院'), findsOneWidget);
+      expect(find.text('登录建桥工作台并同步'), findsOneWidget);
+      expect(find.text('进入本机课表'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('学校'), findsNothing);
+      await _tapText(tester, '上海建桥学院');
+      expect(find.byType(SchoolPickerPage), findsNothing);
+      expect(find.text('添加学校'), findsNothing);
+      expect(find.text('教务插件'), findsNothing);
+    }
+  });
+
   testWidgets('建桥切换为本机课表，不显示密码或记住账号，切回青果恢复', (tester) async {
     final memory = _Memory();
     final schools = EduSchools(memory: memory, builtins: builtinSchools, bindingCount: (_) async => 0);
@@ -269,6 +299,27 @@ void main() {
     await tester.pumpAndSettle();
     final error = tester.renderObject<RenderParagraph>(find.text('请输入有效的 http 或 https 教务地址'));
     expect(error.didExceedMaxLines, isFalse);
+  });
+
+  testWidgets('建桥单校账号页保留切换和退出，不显示插件、切换适配或旧版导入', (tester) async {
+    final schools = genchSchools();
+    addTearDown(schools.dispose);
+    final accounts = _LoginAccounts(FixtureCampusGateway(readText: (name) async => pageFixtures()[name]!), school: builtinGenchSchool);
+    final session = AppSession(accounts);
+    await session.restore();
+    addTearDown(session.dispose);
+    await tester.pumpWidget(MaterialApp(theme: campusTheme(), home: AccountPage(session: session, name: '同学甲', schools: schools)));
+    await tester.pumpAndSettle();
+    expect(find.text('上海建桥学院'), findsOneWidget);
+    expect(find.text('切换账号'), findsOneWidget);
+    expect(find.text('记住账号'), findsNothing);
+    expect(find.text(schools.loginSchool.system.displayName), findsNothing);
+    expect(find.text('换一个适配'), findsNothing);
+    expect(find.text('教务插件'), findsNothing);
+    expect(find.text('导入旧版本数据'), findsNothing);
+    await _tapText(tester, '退出登录');
+    expect(find.textContaining('不会注销校方网页'), findsOneWidget);
+    await _tapText(tester, '取消');
   });
 
   testWidgets('教务账号页的账号卡写学校名', (tester) async {

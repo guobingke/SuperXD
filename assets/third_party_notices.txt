@@ -7,12 +7,12 @@ SuperXD 开源与第三方声明
 
 SuperXD
 版权所有 (C) 2026 Galaxyous
-源代码：https://github.com/huverse/SuperXD
+原项目源代码：https://github.com/huverse/SuperXD
+上海建桥学院版修改与维护：过冰客（guobingke）
+本版源代码：https://github.com/guobingke/SuperXD
 许可：GNU General Public License v3.0（GPL-3.0），全文见仓库根目录 LICENSE 或 https://www.gnu.org/licenses/gpl-3.0.html
 
 本程序是自由软件：你可以依据自由软件基金会发布的 GNU 通用公共许可证第 3 版重新分发和修改它。本程序以“希望有用”为目的分发，但不提供任何担保，也不担保适销性或特定用途适用性，详见 GPL-3.0 全文。
-
-GPL 的例外：下文第四节所述 math-curve-loaders 改编部分（lib/theme/curve_geometry.dart 中的曲线几何）、第五节所述测试期临时图标与第六节所述开屏画作不随本项目以 GPL 授权。再分发本项目或其修改版时，须自行取得相应授权，或移除、替换这些部分。
 
 
 二、随应用分发的第三方作品
@@ -133,26 +133,7 @@ Panache（https://github.com/SXP-Simon/Panache，对照服务端版本 v1.25.0�
 用途：百宝箱「实验室 › 手写文档」（lib/toolbox/lab/panache）仅作为独立 HTTP 客户端，按 Panache 独立 Rust 服务公开的 HTTP 接口与表单字段语义连接开发者自建或用户自行配置的 Panache 服务端进行文档提取、纸张横线识别与手写渲染。本应用未复制任何 Panache 源码或字体资产；Panache 服务端本身按其 AGPL-3.0-only 许可独立部署与运行。
 
 
-四、经授权改编
-
-math-curve-loaders（曲线加载动画设计）
-作者：Paidax01
-来源：https://github.com/Paidax01/math-curve-loaders（参考提交 70f4e00a6d452532039ff7c2ccb4c379ec90c772）
-上游未附公开许可证。本项目维护者于 2026-09-25 确认已获作者允许改编并随应用分发，2026-10-05 确认授权范围包括公开源码；作者未指定署名格式。这不代表上游向所有人授予开源许可，也不是 MIT 或 GPL 授权。
-改编内容：双纽线、三瓣玫瑰和利萨茹曲线及拖尾表现，重写为 Dart/Flutter 原生绘制，增加按弧长预采样、有限粒子、局部重绘、后台暂停、减少动态效果和读屏说明。未复制上游的网页图库、导出器或其余效果。
-
-
-五、测试期临时图标
-
-应用启动图标与“关于”页的图标（assets/app_icon.webp）使用动画《Charlotte》角色友利奈绪的画面，版权归原权利人所有（©VisualArt's/Key/Charlotte Project）。仅供测试期间临时使用，不随本项目以 GPL 授权，也不得从本项目中单独取用；正式版前替换为原创图标。如权利人要求，将立即移除。
-
-
-六、开屏画作
-
-开屏与“关于 › 开屏画作”里的画作（assets/paintings 下的图片）由本项目作者用 AI 生成（仿莫奈、梵高风格），版权所有 (C) 2026 Galaxyous，保留所有权利，不随本项目以 GPL 授权。画作仅随本应用分发：你可以在应用里把它们存到本机作个人壁纸，但不得单独取用后再分发或商用；再分发本项目或其修改版时，请移除或替换这些画作。画中如出现第三方作品的角色形象，其权利归原权利人所有；如权利人要求，将立即移除。
-
-
-七、许可证全文
+四、许可证全文
 
 MIT License
 适用于第二、三节标注 MIT 的作品，各自的版权声明见上文。

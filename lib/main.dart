@@ -18,7 +18,6 @@ import 'package:superxd/app_session.dart';
 import 'package:superxd/app_shell.dart';
 import 'package:superxd/application/app_accounts.dart';
 import 'package:superxd/application/app_moments.dart';
-import 'package:superxd/application/auto_sync.dart';
 import 'package:superxd/application/campus_reminders.dart';
 import 'package:superxd/application/campus_timetable.dart';
 import 'package:superxd/application/campus_widgets.dart';
@@ -28,31 +27,23 @@ import 'package:superxd/application/quick_nav.dart';
 import 'package:superxd/device/background_sync.dart';
 import 'package:superxd/device/ble_nearby_radio.dart';
 import 'package:superxd/device/backup_exclusion.dart';
-import 'package:superxd/device/campus_notifications.dart';
 import 'package:superxd/device/diagnostic_device.dart';
 import 'package:superxd/device/app_shortcuts.dart';
 import 'package:superxd/device/home_widget_publisher.dart';
 import 'package:superxd/device/notification_reminders.dart';
-import 'package:superxd/device/picture_export.dart';
 import 'package:superxd/device/relay_font_pack_source.dart';
-import 'package:superxd/device/sync_notifications.dart';
 import 'package:superxd/domain/campus_clock.dart';
 import 'package:superxd/domain/campus_log.dart';
 import 'package:superxd/domain/network_policy.dart';
-import 'package:superxd/domain/painting.dart';
-import 'package:superxd/gateway/account_gateway.dart';
 import 'package:superxd/local/account_store.dart';
-import 'package:superxd/local/credential_store.dart';
 import 'package:superxd/local/developer_settings.dart';
 import 'package:superxd/local/diagnostic_log.dart';
 import 'package:superxd/local/display_settings.dart';
 import 'package:superxd/local/font_packs.dart';
 import 'package:superxd/local/network_mode_memory.dart';
 import 'package:superxd/local/legal_notice_memory.dart';
-import 'package:superxd/local/painting_library.dart';
 import 'package:superxd/local/quick_nav_memory.dart';
 import 'package:superxd/page/about_page.dart' show warmPackageInfo;
-import 'package:superxd/page/painting_splash.dart';
 import 'package:superxd/playground/playground_store.dart';
 import 'package:superxd/social/identity_vault.dart';
 import 'package:superxd/relay/app_account_vault.dart';
@@ -100,8 +91,7 @@ void main() async {
     if (!kReleaseMode) FlutterError.presentError(details);
   };
 
-  // 阶段 A（极速开屏前置）：互不依赖的目录、快捷入口、系统栏与基础服务同时发出；取到开屏画作后立刻 runApp 出首帧，
-  // 把账号库、安全凭据解密、显示设置、教务插件与各类本机存储全部并行压到开屏画作之后，彻底缩短冷启动纯白屏等待。
+  // 目录、快捷入口、系统栏与基础服务同时准备，直接进入启动外壳。
   final supportFuture = getApplicationSupportDirectory();
   final temporaryFuture = getTemporaryDirectory();
   final externalFuture = Platform.isAndroid ? getExternalStorageDirectory() : Future<Directory?>.value(null);
@@ -112,7 +102,7 @@ void main() async {
   });
   // Android 10–14默认不绘制到导航栏后，透明导航栏会露出原生窗口底色（浅色为白条）；15+系统已强制全面屏。
   final edgeToEdge = SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  // 平时只竖屏：iOS 的 Info.plist 为电影院全屏列了横向，这里锁回竖屏（安卓清单本来就写竖屏；人工决策见两处）。
+  // 两端统一使用竖屏。
   final portrait = SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
   final glassLoad = CampusGlassGuard.load();
   final glassInit = initializeCampusGlass();
@@ -128,37 +118,17 @@ void main() async {
 
   await Future.wait<Object?>([supportFuture, temporaryFuture, launchTake, edgeToEdge, portrait]);
   final support = await supportFuture, temporary = await temporaryFuture, launched = await launchTake;
-  // 开屏画作（人工决策见 page/painting_splash.dart）：按清单顺序取这次的一幅，取到就马上开始解码并立即 runApp 呈现；
-  // 从快捷入口冷启动则跳过开屏画作直达（人工决策见 toolbox/express/express_page.dart 的 _openIdentity），这次也不轮换画作。
-  final paintings = await PaintingLibrary.open(
-    bundle: rootBundle,
-    memory: File(path.join(support.path, 'splash_painting.json')),
-    temporary: Directory(path.join(temporary.path, 'paintings')),
-    publish: publishPicture,
-  );
-  final painting = launched == null ? paintings.next() : null;
-  final view = WidgetsBinding.instance.platformDispatcher.views.first;
-  final splashImage = painting == null ? null : paintingSplashImage(painting, view.physicalSize / view.devicePixelRatio, view.devicePixelRatio);
-  if (splashImage != null) {
-    final stream = splashImage.resolve(ImageConfiguration.empty);
-    late final ImageStreamListener decoded;
-    decoded = ImageStreamListener((_, _) => stream.removeListener(decoded), onError: (Object error, StackTrace? stack) {
-      stream.removeListener(decoded);
-      campusLog('[Painting] action=decode errorType=${error.runtimeType}\n$stack');
-    });
-    stream.addListener(decoded);
-  }
-  final splashed = painting != null && splashImage != null;
-  final splashGone = ValueNotifier(!splashed);
+  // 直接显示应用；仍让应用外壳在首帧后分批预热，避免集中抢占首帧。
+  final splashGone = ValueNotifier(true);
   final releaseGlassHold = holdCampusGlassMeasurement();
-  final settled = _waitForInteractiveSettle(splashGone);
-  unawaited(settled.whenComplete(releaseGlassHold));
-  Future<Duration>? firstFrame;
+  final settled = Completer<void>();
+  unawaited(settled.future.whenComplete(releaseGlassHold));
+  final firstFrame = WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => launch.elapsed);
   var attemptCount = 0;
 
   Future<Widget> runPhaseB() => runBootstrapAttempt((scope) async {
     final attempt = attemptCount++;
-    // 阶段 B（后台全并行引导 + 失败清理作用域）：在开屏画作已上屏的同时，并行打开日志、账号库、安全存储会话、显示与教务配置，零串行瀑布；
+    // 并行打开日志、账号库、显示与本机设置。
     // 主要可失败的异步加载都在挂载全局监听（campusLog、watchDeveloperMode、AppHooks、通知订阅）之前完成，
     // 已知初始化失败路径由 BootstrapScope 按依赖逆序清理本轮已获取的资源与监听（共享单实例 SQLite 连接由进程级所有权接管，不盲关），
     // 确保用户点击「重试」时观察者、定时器与后台回调不重复累积；成功后的进程级关闭职责仍归应用生命周期。
@@ -194,20 +164,8 @@ void main() async {
       (developer) => developer.dispose(),
     );
     final legalOpen = LegalNoticeMemory.open(File(path.join(support.path, 'legal_notice.json')));
-    final schoolsOpen = scope.track(
-      storeOpen.then((store) async {
-        final legal = await legalOpen;
-        return openEduSchools(
-          support,
-          store,
-          developer: await developerOpen,
-          distributionBase: relay?.base,
-          canDownload: () => legal.agreedRevision != null,
-          canRefresh: () => legal.agreedRevision != null && network.allows(NetworkService.eduPlugins),
-        );
-      }),
-      (schools) => schools.dispose(),
-    );
+    final schools = genchSchools();
+    scope.register(schools.dispose);
     // 衬线等要下载的字体（人工决策见 domain/font_pack.dart）：文件在应用支持目录的 font_packs（排除备份）；选着的在显示设置打开时核对并注册，
     // 升级上来还没下的等同意协议与政策之后自动下回来（见下面 ensureFontPack）；没配中转时下不了。
     final fontPacks = FontPackLibrary(directory: Directory(path.join(support.path, 'font_packs')), source: switch (relay) {
@@ -225,7 +183,7 @@ void main() async {
     final healthOpen = scope.track(appHealthOf(support, relay), (health) => health.dispose());
     final notesOpen = scope.track(developerNotes(support, relay), (notes) => notes?.dispose());
 
-    await Future.wait<Object?>([logsOpen, developerOpen, storeOpen, displayOpen, glassLoad, glassInit, databasesPath, networkOpen, legalOpen, quickOpen, schoolsOpen, healthOpen, notesOpen]);
+    await Future.wait<Object?>([logsOpen, developerOpen, storeOpen, displayOpen, glassLoad, glassInit, databasesPath, networkOpen, legalOpen, quickOpen, healthOpen, notesOpen]);
     final logs = await logsOpen;
     final developer = await developerOpen, store = await storeOpen, display = await displayOpen;
     final socialDirectory = await databasesPath, legal = await legalOpen;
@@ -235,8 +193,7 @@ void main() async {
     final quickNav = QuickNav(memory: await quickOpen);
     scope.register(quickNav.dispose);
 
-    final schools = await schoolsOpen;
-    final session = AppSession(AccountGateway(store: store, credentials: SecureCredentialStore(), adaptersFactory: () => eduAdaptersOf(schools), schoolBindingGuard: schools.withSchoolBinding));
+    final session = AppSession(GenchAccountGateway(store: store, schools: schools));
     scope.register(session.dispose);
     final reminders = CampusReminders(gateway: session.gateway, port: NotificationReminders());
     final widgetPort = HomeWidgetPublisher();
@@ -267,7 +224,7 @@ void main() async {
     if (appAccounts case final accounts?) scope.register(accounts.dispose);
     // 仅本机时（联网偏好）解锁只认公开与下架、不联网，灰度与节日抽签不按等级加权、不问点名（11-16 起取代娱乐与积分的开关，见 domain/leisure.dart）。
     final challenges = challengesOf(relay, appAccounts);
-    // 第二批：灰度配置、应用内更新、节日、时长券、前台账号库占用与本机账号会话全部并发打开（restore 只读本机 SQLite 与凭据，挂载主应用前定下账号代次）。
+    // 第二批：灰度配置、应用内更新、节日、前台账号库占用与本机账号会话并发打开。
     final rolloutsOpen = scope.track(
       rolloutsOf(support, relay, appAccounts, challenges, online: networkOnline),
       (rollouts) => rollouts.dispose(),
@@ -280,13 +237,11 @@ void main() async {
       festivalsOf(support, relay, appAccounts, online: networkOnline),
       (festivals) => festivals.dispose(),
     );
-    final passesOpen = passesOf(support, relay, appAccounts, online: networkOnline);
     final sessionRestore = session.restore().catchError((Object error, StackTrace stack) {
       campusLog('[AppSession] action=restore errorType=${error.runtimeType}\n$stack');
     });
-    await Future.wait<Object?>([rolloutsOpen, updatesOpen, festivalsOpen, passesOpen, sessionRestore, foregroundClaim]);
-    final rollouts = await rolloutsOpen, updates = await updatesOpen, festivals = await festivalsOpen, passes = await passesOpen;
-    final foregroundClaimed = await foregroundClaim;
+    await Future.wait<Object?>([rolloutsOpen, updatesOpen, festivalsOpen, sessionRestore, foregroundClaim]);
+    final rollouts = await rolloutsOpen, updates = await updatesOpen, festivals = await festivalsOpen;
 
     // 提交阶段（零 await）：全部本机存储与服务已就绪，一次性接通全局日志、开发者监听、生命周期钩子与后台对账。
     final previousLog = campusLog;
@@ -318,22 +273,13 @@ void main() async {
         network.removeListener(unlocks.reconsider);
       });
     }
-    // 自动同步（人工决策见 domain/auto_sync.dart）：设备级，经账号门面跟着当前账号；后台任务的入口与时机在 app_background_sync.dart。
-    final autoSync = AutoSync(gateway: session.gateway, generation: () => session.generation, scheduler: WorkmanagerSyncScheduler(autoSyncDispatcher), notices: SyncNotifications());
-    // 点了同步结果通知进同步记录（人工决策见 domain/sync_record.dart）：冷启动由通知拉起时取一次，开着或在后台时点了经流交来；
-    // 都等会话恢复好、先回首页再推入（同快捷入口，见 app_shell.dart 的 _AccountAppState._onShortcut）。
-    void openNotification(String? payload) {
-      if (payload == syncRecordsPayload) notificationRoute.value = '/academic/records';
-    }
-    final notificationSubscription = campusNotificationTaps.stream.listen(openNotification);
-    scope.register(notificationSubscription.cancel);
     // 打扰时机（人工决策见 application/app_moments.dart）：上下课的安静期按当前账号本机今天的课算，只读本地。
-    final moments = AppMoments(notes: notes, festivals: festivals, autoSync: autoSync, updates: updates, timetable: () => campusTimetableToday(session.gateway, signedIn: session.loggedIn));
+    final moments = AppMoments(notes: notes, festivals: festivals, updates: updates, timetable: () => campusTimetableToday(session.gateway, signedIn: session.loggedIn));
     scope.register(moments.dispose);
-    final services = AppServices(display: display, reminders: reminders, social: social, nearby: nearby, updates: updates, legal: legal, developer: developer, logs: logs, paintings: paintings, shortcuts: shortcuts, shortcutsCache: Directory(path.join(temporary.path, 'shortcuts')), notes: notes, festivals: festivals, appAccounts: appAccounts, diagnostics: diagnostics, challenges: challenges, unlocks: unlocks, playground: playground, leisure: leisure, moments: moments, autoSync: autoSync, health: health, network: network, features: rollouts, passes: passes, quickNav: quickNav, schools: schools);
+    final services = AppServices(display: display, reminders: reminders, social: social, nearby: nearby, updates: updates, legal: legal, developer: developer, logs: logs, shortcuts: shortcuts, shortcutsCache: Directory(path.join(temporary.path, 'shortcuts')), notes: notes, festivals: festivals, appAccounts: appAccounts, diagnostics: diagnostics, challenges: challenges, unlocks: unlocks, playground: playground, leisure: leisure, moments: moments, health: health, network: network, features: rollouts, quickNav: quickNav, schools: schools);
     final app = SuperXdApp(session: session, services: services, launch: launched, splashGone: splashGone);
     // 各功能在同意协议与政策之后、回到前台时做什么，统一挂在生命周期钩子上（见 app_lifecycle.dart）。
-    final hooks = AppHooks(agreed: legal.agreed, policy: network, settled: settled);
+    final hooks = AppHooks(agreed: legal.agreed, policy: network, settled: settled.future);
     scope.register(hooks.dispose);
     // 私信跟着当前应用账号；打开失败只影响私信（状态 failed），不影响应用。已开启私信的会立即联网收取，所以等用户同意协议与政策之后再打开。
     watchSocial(social, appAccounts, hooks, network: network);
@@ -343,9 +289,9 @@ void main() async {
     watchLocalSchedule(session, hooks, reminders: reminders, widgets: widgets);
     watchWidgetTheme(display, widgetPort);
     if (updates != null) watchAppUpdates(updates, hooks);
-    if (schools.plugins?.distribution case final distribution?) watchEduDistribution(distribution, hooks);
     watchMoments(moments, hooks, notes: notes, festivals: festivals, appAccounts: appAccounts);
-    watchAutoSync(session, autoSync, hooks, foregroundClaimed);
+    // 建桥教务需要用户在场，不安排自动同步；仅撤销多校版可能遗留的系统任务，不改账号设置。
+    hooks.afterSettled('CancelLegacyAutoSync', WorkmanagerSyncScheduler(autoSyncDispatcher).cancel);
     if (appAccounts != null) watchAppAccounts(appAccounts, hooks);
     watchRollouts(rollouts, hooks);
     watchAppHealth(health, hooks);
@@ -379,10 +325,8 @@ void main() async {
         ],
       ));
     }
-    unawaited(campusNotificationLaunch().then(openNotification).catchError((Object error, StackTrace stack) => campusLog('[Notifications] action=launch errorType=${error.runtimeType}\n$stack')));
     // 首帧上屏：健康回报的启动档按这段时长记（只记档位次数，人工决策见 domain/app_health.dart 的 11-17 那条）。
-    final recordedFirstFrame = firstFrame ?? WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => launch.elapsed);
-    unawaited(recordedFirstFrame.then((elapsed) {
+    unawaited(firstFrame.then((elapsed) {
       if (campusDiagnostics) campusLog('[App] action=first_frame ms=${elapsed.inMilliseconds}');
       return health.markLaunch(elapsed);
     }));
@@ -392,21 +336,7 @@ void main() async {
     return app;
   });
 
-  if (splashed) {
-    final initialApp = runPhaseB()..ignore();
-    runApp(SplashBootstrap(
-      painting: painting,
-      image: splashImage,
-      appReady: initialApp,
-      onRetry: runPhaseB,
-      onGone: () => splashGone.value = true,
-    ));
-    firstFrame = WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => launch.elapsed);
-  } else {
-    runApp(_DirectBootstrap(loadApp: runPhaseB, onStarted: () {
-      firstFrame ??= WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => launch.elapsed);
-    }));
-  }
+  runApp(DirectBootstrap(loadApp: runPhaseB, onSettled: settled.complete));
 }
 
 enum BootstrapPhase { initializing, ready, failed }
@@ -472,169 +402,21 @@ Future<T> runBootstrapAttempt<T>(Future<T> Function(BootstrapScope scope) body) 
   }
 }
 
-// 冷启动零等待外壳：明确区分 initializing / ready / failed 三态；
-// 阶段 A 取到开屏画作后立即出首帧露出天空（大幅压缩纯白屏），在天空先在、画作与签名尚未起笔的 ~150–250ms 静默窗内把就绪主应用提前挂进离屏槽位
-// （最长等 420ms 兜底），随后同步启动画作浮起与 S–D 一笔手写（全程零构建抢帧），写完仅停 120ms 即以 380ms easeOutCubic 溶解；
-// 若初始化超时仍处于 initializing，开屏保持可见不露出空占位；若进入 failed 则切换为可重试的恢复界面。
-class SplashBootstrap extends StatefulWidget {
-  const SplashBootstrap({
-    super.key,
-    required this.painting,
-    required this.image,
-    required this.appReady,
-    required this.onGone,
-    this.onRetry,
-    this.shown,
-  });
-  final Painting painting;
-  final ImageProvider image;
-  final Future<Widget> appReady;
-  final VoidCallback onGone;
-  final Future<Widget> Function()? onRetry;
-  final Future<void>? shown;
-
-  @override
-  State<SplashBootstrap> createState() => _SplashBootstrapState();
-}
-
-class _SplashBootstrapState extends State<SplashBootstrap> {
-  static const _premountWaitCap = Duration(milliseconds: 420);
-  BootstrapPhase _phase = BootstrapPhase.initializing;
-  Widget? _app;
-  int _attempt = 0;
-  bool _firstFrameShown = false;
-  bool _animationStarted = false;
-  bool _mountAllowed = false;
-  bool _splashGone = false;
-  Timer? _startCapTimer;
-  final _shown = Completer<void>();
-  final _ready = Completer<void>();
-
-  @override
-  void initState() {
-    super.initState();
-    // 防止阶段 B 在首帧挂载 PaintingSplash 之前极速失败时，_ready.completeError 因尚无监听而被 Dart 视作未捕获异常；
-    // PaintingSplash 挂载后仍会经 ready.then(onError) 收到该失败并立即退场进入恢复界面。
-    _ready.future.ignore();
-    (widget.shown ?? WidgetsBinding.instance.waitUntilFirstFrameRasterized).then((_) {
-      if (!mounted) return;
-      _firstFrameShown = true;
-      if (_phase != BootstrapPhase.initializing) {
-        _mountAndStartAnimation();
-      } else {
-        // 正常设备阶段 B 在首帧后 ~150ms 即完成，等它静默预挂好主应用再起笔；超时兜底防止极慢设备滞留空天空。
-        _startCapTimer = Timer(_premountWaitCap, _startAnimation);
-      }
-    });
-    _observeLoad(widget.appReady);
-  }
-
-  void _observeLoad(Future<Widget> future) {
-    final attempt = ++_attempt;
-    future.then((app) {
-      if (!mounted || attempt != _attempt) return;
-      _app = app;
-      _phase = BootstrapPhase.ready;
-      if (!_ready.isCompleted) _ready.complete();
-      if (_firstFrameShown && !_animationStarted) {
-        // 首帧天空已上屏且尚未起笔：立即挂载到离屏槽位，待本次离屏构建落完后再起笔，彻底消除 S 与 D 尾段卡顿。
-        _mountAndStartAnimation();
-      } else if (_mountAllowed || _splashGone) {
-        setState(() {});
-      }
-    }, onError: (Object error, StackTrace stack) {
-      if (!mounted || attempt != _attempt) return;
-      campusLog('[App] action=bootstrap errorType=${error.runtimeType}\n$stack');
-      setState(() {
-        _phase = BootstrapPhase.failed;
-        _mountAllowed = true;
-      });
-      if (!_ready.isCompleted) _ready.completeError(error, stack);
-      _startAnimation();
-    });
-  }
-
-  void _retry() {
-    final reload = widget.onRetry;
-    if (reload == null || _phase != BootstrapPhase.failed || !mounted) return;
-    setState(() => _phase = BootstrapPhase.initializing);
-    _observeLoad(reload());
-  }
-
-  void _mountAndStartAnimation() {
-    if (!mounted) return;
-    _startCapTimer?.cancel();
-    _startCapTimer = null;
-    if (!_mountAllowed) {
-      setState(() => _mountAllowed = true);
-    }
-    if (_animationStarted) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _startAnimation());
-  }
-
-  void _startAnimation() {
-    _startCapTimer?.cancel();
-    _startCapTimer = null;
-    if (_animationStarted || !mounted) return;
-    _animationStarted = true;
-    if (!_shown.isCompleted) _shown.complete();
-  }
-
-  void _onReadyToMountChild() {
-    if (_mountAllowed || !mounted) return;
-    setState(() => _mountAllowed = true);
-  }
-
-  void _handleGone() {
-    if (mounted && !_splashGone) {
-      setState(() => _splashGone = true);
-    }
-    widget.onGone();
-  }
-
-  @override
-  void dispose() {
-    _startCapTimer?.cancel();
-    super.dispose();
-  }
-
-  Widget _buildChild() => switch (_phase) {
-    BootstrapPhase.ready when (_mountAllowed || _splashGone) && _app != null => _app!,
-    BootstrapPhase.failed => _BootstrapRecoveryApp(onRetry: widget.onRetry == null ? null : _retry),
-    BootstrapPhase.initializing when _splashGone => const _BootstrapLoadingApp(),
-    _ => const SizedBox.shrink(),
-  };
-
-  @override
-  Widget build(BuildContext context) => PaintingSplash(
-    painting: widget.painting,
-    image: widget.image,
-    ready: _ready.future,
-    shown: _shown.future,
-    onGone: _handleGone,
-    onReadyToMountChild: _onReadyToMountChild,
-    waitForReadyOnTap: true,
-    // 天空先在期间已预挂主应用，随后 40ms 起笔、1600ms 书写、仅停 120ms 即溶解（会话已在挂载前恢复，无需 450ms settle）。
-    startWriteAfter: const Duration(milliseconds: 40),
-    minimumDelay: const Duration(milliseconds: 1760),
-    settleDelay: Duration.zero,
-    child: _buildChild(),
-  );
-}
-
-class _DirectBootstrap extends StatefulWidget {
-  const _DirectBootstrap({required this.loadApp, required this.onStarted});
+// 冷启动与快捷入口使用同一外壳。启动失败时可原地重试，不额外等待动画。
+class DirectBootstrap extends StatefulWidget {
+  const DirectBootstrap({super.key, required this.loadApp, this.onSettled});
   final Future<Widget> Function() loadApp;
-  final VoidCallback onStarted;
+  final VoidCallback? onSettled;
 
   @override
-  State<_DirectBootstrap> createState() => _DirectBootstrapState();
+  State<DirectBootstrap> createState() => _DirectBootstrapState();
 }
 
-class _DirectBootstrapState extends State<_DirectBootstrap> {
+class _DirectBootstrapState extends State<DirectBootstrap> {
   BootstrapPhase _phase = BootstrapPhase.initializing;
   Widget? _app;
   int _attempt = 0;
+  Timer? _settleTimer;
 
   @override
   void initState() {
@@ -646,16 +428,28 @@ class _DirectBootstrapState extends State<_DirectBootstrap> {
     final attempt = ++_attempt;
     widget.loadApp().then((app) {
       if (!mounted || attempt != _attempt) return;
-      widget.onStarted();
       setState(() {
         _app = app;
         _phase = BootstrapPhase.ready;
       });
+      // 加载页和失败恢复页不计入首屏交互保护期。等主应用真正完成首帧后再开始计时。
+      if (widget.onSettled case final onSettled?) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || attempt != _attempt) return;
+          _settleTimer = Timer(const Duration(milliseconds: 600), onSettled);
+        });
+      }
     }, onError: (Object error, StackTrace stack) {
       if (!mounted || attempt != _attempt) return;
       campusLog('[App] action=bootstrap errorType=${error.runtimeType}\n$stack');
       setState(() => _phase = BootstrapPhase.failed);
     });
+  }
+
+  @override
+  void dispose() {
+    _settleTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -695,18 +489,4 @@ class _BootstrapRecoveryApp extends StatelessWidget {
       ),
     ),
   );
-}
-
-Future<void> _waitForInteractiveSettle(ValueNotifier<bool> splashGone) async {
-  if (!splashGone.value) {
-    final gone = Completer<void>();
-    void listener() {
-      if (!splashGone.value || gone.isCompleted) return;
-      splashGone.removeListener(listener);
-      gone.complete();
-    }
-    splashGone.addListener(listener);
-    await gone.future;
-  }
-  await Future<void>.delayed(const Duration(milliseconds: 600));
 }

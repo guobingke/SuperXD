@@ -30,6 +30,7 @@ import 'package:superxd/toolbox/cinema/cinema_http.dart';
 import 'package:superxd/theme/campus_theme.dart';
 import 'package:superxd/toolbox/cinema/cinema_models.dart';
 import 'package:superxd/toolbox/cinema/cinema_page.dart';
+import 'package:superxd/toolbox/cinema/cinema_parse_section.dart';
 import 'package:superxd/toolbox/cinema/cinema_playback_truth.dart';
 import 'package:superxd/toolbox/cinema/cinema_player_controls.dart';
 import 'package:superxd/toolbox/cinema/cinema_player_page.dart';
@@ -38,9 +39,9 @@ import 'package:superxd/toolbox/cinema/cinema_poster.dart';
 import 'package:superxd/toolbox/cinema/cinema_proxy.dart';
 import 'package:superxd/toolbox/cinema/cinema_rule.dart';
 import 'package:superxd/toolbox/cinema/cinema_rule_engine.dart';
+import 'package:superxd/toolbox/cinema/cinema_search_section.dart';
 import 'package:superxd/toolbox/cinema/cinema_service.dart';
 import 'package:superxd/toolbox/cinema/cinema_store.dart';
-import 'package:superxd/toolbox/toolbox_catalog.dart';
 import 'package:superxd/toolbox/toolbox_module.dart';
 import 'package:superxd/toolbox/toolbox_page.dart';
 import 'package:superxd/toolbox/toolbox_runtime.dart';
@@ -51,6 +52,20 @@ import 'toolbox_test_support.dart';
 
 // 电影院（人工决策见 lib/toolbox/cinema/cinema_service.dart 文件头）：规则包的校验、规则引擎（搜索与苹果 CMS 选集）、播放清单改写、
 // 云解析的判定与解密、本机库的保留、服务的规则拉取与搜索聚合、本机代理、灰度开关藏起入口。全部用合成数据与假的站点，不连真实片源。
+
+// 历史模块的页面测试单独装配，不依赖建桥版的生产工具目录。
+List<ToolboxModule> _cinemaCatalog(ToolboxRuntime runtime) => [
+  ToolboxModule(
+    id: CinemaService.serviceId,
+    name: '电影院',
+    icon: Icons.movie,
+    builder: (_) => CinemaPage(runtime: runtime),
+    children: [
+      ToolboxModule(id: CinemaSearchSection.sectionId, name: '找片', icon: Icons.search, builder: (_) => const CinemaSearchSection()),
+      ToolboxModule(id: CinemaParseSection.sectionId, name: '解析', icon: Icons.link, builder: (_) => const CinemaParseSection(), flag: cinemaParseFlag),
+    ],
+  ),
+];
 
 // 一条合成的苹果 CMS 规则（同维护者规则包的写法，地址是假的）。
 Map<String, Object?> macCmsRule(String id, String api, {String name = '合成资源'}) => {
@@ -1705,7 +1720,7 @@ void main() {
         await service.grantRules((await service.rules()).rules);
         await service.store.saveHistory(CinemaHistory(key: 'seen', name: '看过的合成片', cover: '', ruleId: 'alpha', source: '1', road: 0, episode: 0, episodeName: '第01集', position: const Duration(minutes: 10), duration: const Duration(minutes: 40), updatedAt: DateTime.now().toUtc()));
       });
-      final runtime = ToolboxRuntime.testing(catalog: toolboxCatalog, store: fixture.store, downloads: fixture.manager, services: {CinemaService.serviceId: service});
+      final runtime = ToolboxRuntime.testing(catalog: _cinemaCatalog, store: fixture.store, downloads: fixture.manager, services: {CinemaService.serviceId: service});
       await tester.pumpWidget(MaterialApp(theme: campusTheme(), home: CinemaPage(runtime: runtime)));
       await settleUntil(tester, () => find.text('看过的合成片').evaluate().isNotEmpty);
       expect(find.byType(CinemaHistoryCard), findsOneWidget);
@@ -1802,7 +1817,7 @@ void main() {
       });
       final (fixture, service) = await openCinemaForPage(tester, client: client, package: packageBytes(rules: [withCategory(macCmsRule('alpha', 'https://alpha.example.com/api.php'))]));
       await tester.runAsync(() async => service.grantRules((await service.rules()).rules));
-      final runtime = ToolboxRuntime.testing(catalog: toolboxCatalog, store: fixture.store, downloads: fixture.manager, services: {CinemaService.serviceId: service});
+      final runtime = ToolboxRuntime.testing(catalog: _cinemaCatalog, store: fixture.store, downloads: fixture.manager, services: {CinemaService.serviceId: service});
       await tester.pumpWidget(MaterialApp(theme: campusTheme(), home: CinemaPage(runtime: runtime)));
       await settleUntil(tester, () => find.byType(TextField).evaluate().isNotEmpty);
       Future<void> search() async {
@@ -2615,11 +2630,11 @@ void main() {
     });
 
     testWidgets('解析在开关 toolbox.cinema.parse 后面（默认关）：关着只有找片、没有切换，开着才有，页面开着时被关掉就回到找片', (tester) async {
-      expect(featureFlags, contains(cinemaParseFlag));
+      expect(featureFlags, isNot(contains(cinemaParseFlag)));
       expect((cinemaParseFlag.id, cinemaParseFlag.fallback), ('toolbox.cinema.parse', false));
       final (fixture, service) = await openCinemaForPage(tester);
       Future<void> show(FeatureGate? features) async {
-        final runtime = ToolboxRuntime.testing(catalog: toolboxCatalog, store: fixture.store, downloads: fixture.manager, services: {CinemaService.serviceId: service}, features: features);
+        final runtime = ToolboxRuntime.testing(catalog: _cinemaCatalog, store: fixture.store, downloads: fixture.manager, services: {CinemaService.serviceId: service}, features: features);
         await tester.pumpWidget(const SizedBox());
         await tester.pumpWidget(MaterialApp(theme: campusTheme(), home: CinemaPage(runtime: runtime)));
         await settleUntil(tester, () => find.text('片名').evaluate().isNotEmpty);

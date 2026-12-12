@@ -22,7 +22,7 @@ import 'package:superxd/domain/quick_nav.dart';
 import 'package:superxd/local/developer_settings.dart';
 import 'package:superxd/local/diagnostic_log.dart';
 import 'package:superxd/local/quick_nav_memory.dart';
-import 'package:superxd/main.dart' show SplashBootstrap, runBootstrapAttempt;
+import 'package:superxd/main.dart' show DirectBootstrap, runBootstrapAttempt;
 import 'package:superxd/page/painting_splash.dart';
 import 'package:superxd/theme/campus_animated_list.dart';
 import 'package:superxd/theme/campus_background.dart';
@@ -160,25 +160,21 @@ void main() {
     expect(find.text('已就绪应用'), findsOneWidget);
   });
 
-  testWidgets('F01b: SplashBootstrap 三态流转：阶段 B 失败展示可重试恢复界面，点重试恢复进入主应用', (tester) async {
+  testWidgets('F01b: DirectBootstrap 不显示开屏画作，启动失败可重试进入主应用', (tester) async {
     final firstAttempt = Completer<Widget>();
-    var retryCalls = 0;
-    var gone = false;
+    var calls = 0;
 
     await tester.pumpWidget(
-      SplashBootstrap(
-        painting: _probePainting,
-        image: MemoryImage(_probePng),
-        appReady: firstAttempt.future,
-        shown: Future<void>.value(),
-        onGone: () => gone = true,
-        onRetry: () async {
-          retryCalls++;
+      DirectBootstrap(
+        loadApp: () async {
+          if (++calls == 1) return firstAttempt.future;
           return const MaterialApp(home: Scaffold(body: Text('重试后主应用')));
         },
       ),
     );
     await tester.pump();
+    expect(find.byType(PaintingSplash), findsNothing);
+    expect(find.byType(CampusLoading), findsOneWidget);
 
     firstAttempt.completeError(StateError('db open failed'));
     await tester.pump();
@@ -187,15 +183,34 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pump();
 
-    expect(gone, isTrue);
     expect(find.byType(CampusLoadError), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
 
     await tester.tap(find.text('重试'));
     await tester.pumpAndSettle();
 
-    expect(retryCalls, 1);
+    expect(calls, 2);
     expect(find.text('重试后主应用'), findsOneWidget);
+  });
+
+  testWidgets('DirectBootstrap 的 600ms 稳定期从主应用首帧开始，加载时间不抵扣', (tester) async {
+    final ready = Completer<Widget>();
+    var settled = 0;
+    await tester.pumpWidget(DirectBootstrap(
+      loadApp: () => ready.future,
+      onSettled: () => settled++,
+    ));
+    await tester.pump(const Duration(seconds: 2));
+    expect(settled, 0);
+    const app = SizedBox(key: ValueKey('ready'));
+    ready.complete(app);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byWidget(app), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 599));
+    expect(settled, 0);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(settled, 1);
   });
 
   testWidgets('F02: CampusAppear / CampusAnimatedColumn / CampusAnimatedSliverList 动画全程保持子 State 身份且落定零图层', (tester) async {
@@ -902,14 +917,7 @@ void main() {
     addTearDown(() => committedTeardown?.call());
 
     await tester.pumpWidget(
-      SplashBootstrap(
-        painting: _probePainting,
-        image: MemoryImage(_probePng),
-        appReady: simulatedPhaseB()..ignore(),
-        onRetry: simulatedPhaseB,
-        onGone: () {},
-        shown: SynchronousFuture<void>(null),
-      ),
+      DirectBootstrap(loadApp: simulatedPhaseB),
     );
     await tester.pumpAndSettle();
 

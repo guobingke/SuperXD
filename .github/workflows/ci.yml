@@ -1,9 +1,7 @@
 name: CI
 
+# 建桥版禁用上游定时任务、自动构建与发布，保留手动入口。
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:

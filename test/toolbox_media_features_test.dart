@@ -9,7 +9,6 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:superxd/domain/share_card.dart';
 import 'package:superxd/toolbox/short_video/media_resource.dart';
 import 'package:superxd/toolbox/short_video/parse_result.dart';
-import 'package:superxd/toolbox/short_video/short_video_page.dart';
 import 'package:superxd/toolbox/short_video/short_video_service.dart';
 import 'package:superxd/toolbox/short_video/short_video_store.dart';
 import 'package:superxd/toolbox/toolbox_catalog.dart';
@@ -168,7 +167,9 @@ void main() {
     final toolbox = await ToolboxStore.open(legacyPath);
     final ownPath = path.join(fixture.directory.path, 'own_short_video.db');
     // 新库里已经有的值不被旧值覆盖（搬运中途失败重搬时也一样）。
-    final seeded = await ShortVideoStore.open(ownPath, legacy: await ToolboxStore.open(path.join(fixture.directory.path, 'empty.db')));
+    final empty = await ToolboxStore.open(path.join(fixture.directory.path, 'empty.db'));
+    addTearDown(empty.close);
+    final seeded = await ShortVideoStore.open(ownPath, legacy: empty);
     await seeded.setPreference('parse_source', 'auto');
     await seeded.close();
 
@@ -245,13 +246,11 @@ void main() {
     }
   });
 
-  test('好友分享的卡片按注册表找工具打开：短视频认视频卡，别的卡没人认', () {
+  test('旧视频分享卡片不能再通过注册表打开解析页', () {
     final modules = toolboxCatalog(fixture.runtime);
     Widget? open(ShareCard card) => modules.map((tool) => tool.openShared?.call(card)).nonNulls.firstOrNull;
     final page = open(const VideoShare(sourceUrl: 'https://v.example.com/1', title: '作品', author: '', platform: 'douyin', kind: 'video'));
-    expect(page, isA<ShortVideoPage>());
-    expect((page! as ShortVideoPage).initialInput, 'https://v.example.com/1');
-    expect((page as ShortVideoPage).autoParse, isTrue);
+    expect(page, isNull);
     expect(open(const UnknownShare(type: 'future', version: 9)), isNull);
   });
 

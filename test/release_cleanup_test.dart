@@ -13,8 +13,8 @@ void main() {
         );
     const remote = r'"$RELAY_TARGET:"';
     expect(cleanup, contains(remote));
-    // 执行工作流本身的清理命令，只把远端目标替换成本机临时目录。
-    final command = cleanup.replaceFirst(remote, r'"$RELEASE_TEST_TARGET"');
+    // 在临时目录里执行工作流的清理命令。相对路径不依赖 WSL 传递环境变量或转换 Windows 盘符。
+    final command = cleanup.replaceFirst(remote, './releases/');
     final root = await Directory.systemTemp.createTemp('release-cleanup-');
     addTearDown(() => root.delete(recursive: true));
     final keep = Directory(path.join(root.path, 'keep'));
@@ -63,7 +63,6 @@ void main() {
         'bash',
         ['-euo', 'pipefail', '-c', command],
         workingDirectory: root.path,
-        environment: {'RELEASE_TEST_TARGET': target.path},
       );
       expect(result.exitCode, 0, reason: result.stderr.toString());
       for (final entry in retained.entries) {

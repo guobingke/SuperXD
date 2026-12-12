@@ -108,8 +108,20 @@ void main() {
   });
 
   testWidgets('首页卡片只在下载中显示进度条，保存失败待重试时不挂一条满格的线', (tester) async {
-    await tester.pumpWidget(MaterialApp(theme: campusTheme(), home: ToolboxPage(runtime: fixture.runtime)));
+    // 此用例只测任务和卡片的关联，不依赖生产目录是否提供该下载工具。
+    final runtime = ToolboxRuntime.testing(
+      catalog: (_) => [
+        ToolboxModule(id: 'short_video', name: '测试下载', icon: CampusIcons.download, builder: (_) => const SizedBox()),
+        ToolboxModule(id: 'other', name: '其他工具', icon: CampusIcons.toolbox, builder: (_) => const SizedBox()),
+      ],
+      store: fixture.store,
+      downloads: fixture.manager,
+    );
+    await tester.pumpWidget(MaterialApp(theme: campusTheme(), home: ToolboxPage(runtime: runtime)));
     await tester.pumpAndSettle();
+    expect(find.text('测试下载'), findsOneWidget);
+    expect(find.text('其他工具'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
     late String id;
     await tester.runAsync(() async => id = await fixture.downloadVideo());
     await tester.pump();
@@ -118,6 +130,7 @@ void main() {
     await tester.runAsync(() => fixture.finish(id, ToolboxFixture.mp4));
     // 下载完先进不带错误的待保存、再导出失败，要等到真的失败。
     await waitUntil(tester, () => fixture.manager.byId(id)!.saveFailed);
+    expect(find.text('测试下载'), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
@@ -167,7 +180,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('视频解析'), findsOneWidget);
+    expect(find.text('学习通签到'), findsOneWidget);
+    expect(find.text('视频解析'), findsNothing);
+    expect(find.text('电影院'), findsNothing);
     expect(find.byTooltip('下载资源'), findsNothing);
     expect(find.byTooltip('管理资源'), findsNothing);
     await tester.pumpWidget(const SizedBox());
@@ -680,7 +695,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('工具页导航实际打开轻量功能', (tester) async {
+  testWidgets('工具页导航实际打开生活子模块列表', (tester) async {
     final router = GoRouter(
       initialLocation: '/toolbox',
       routes: [
@@ -689,8 +704,8 @@ void main() {
           builder: (_, _) => ToolboxPage(runtime: fixture.runtime),
         ),
         GoRoute(
-          path: '/toolbox/short_video',
-          builder: (_, _) => ShortVideoPage(runtime: fixture.runtime),
+          path: '/toolbox/life',
+          builder: (_, _) => ToolboxPage(runtime: fixture.runtime, parent: fixture.runtime.module('life')!),
         ),
       ],
     );
@@ -698,11 +713,11 @@ void main() {
       MaterialApp.router(theme: campusTheme(), routerConfig: router),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('视频解析'));
+    await tester.tap(find.text('生活'));
     await tester.pump();
-    await waitForWidget(tester, find.byType(TextField));
+    await waitForWidget(tester, find.text('住理生活'));
     await tester.pumpAndSettle();
-    expect(find.text('作品链接'), findsOneWidget);
+    expect(find.text('住理生活'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     router.dispose();
   });

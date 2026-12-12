@@ -160,6 +160,15 @@ function exercisePortal() {
   check(!isGenchMobileHome(mobile), '工作台尚未显示');
   document.querySelector('[hidden]').hidden = false;
   check(isGenchMobileHome(mobile) && !isGenchMobileHome(page), '可见手机工作台');
+  const heading = '<div><span>通知公告</span><span>22条新通知</span></div>';
+  document.body.insertAdjacentHTML('beforeend', heading + '<article>校内公告标题</article>');
+  let selected = '';
+  document.body.onclick = event => { selected = event.target.innerText; };
+  check(!openGenchNotices(page) && !selected, '不操作电脑版');
+  document.body.insertAdjacentHTML('beforeend', heading);
+  check(!openGenchNotices(mobile) && !selected, '多个候选不猜');
+  document.body.lastElementChild.hidden = true;
+  check(openGenchNotices(mobile) && selected === '22条新通知', '只打开列表，不点击公告内容');
   check(!isGenchMobileHome(new URL('https://my.gench.edu.cn/FAP5.IdentityServer/SignIn2.html')), '认证页面不是工作台');
 }
 

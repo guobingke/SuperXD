@@ -30,12 +30,11 @@ class ToolboxShortcut {
 
 // 一个工具的全部登记：名称、图标、页面、按需资源、自己的服务与快捷入口都写在这一处，增删工具只改注册表。
 // openService 不为空表示工具有自己的本机数据，百宝箱首页据此给出「清除数据」（经 ToolboxService.clearData）。
-// [人工决策-2026-11-22 18:46:09] 子模块（用户选「框架统一子模块」，没选「生活与电影院各管各」「子模块直接上百宝箱首页」）：
 // 工具可以带子模块 children，子模块和工具是同一种登记（名称、图标、页面、服务与清除数据、灰度开关、解锁、快捷入口），
 // 路由、显示与隐藏、清除数据、快捷入口都由框架按注册表生成，以后加子模块只在注册表加一项。子模块的 id 写成「父 id.子 id」（如 life.zhuli），
 // 路由按点分层（/toolbox/life/zhuli），服务、同意记录、解锁（toolbox.life.zhuli）都用这同一个 id，发出后不改。两种摆法：
 // 父模块不给 builder（生活）：框架用百宝箱首页同一套卡片列出子模块，子模块各是一页、有自己的路由，一个看得见的子模块都没有时父模块不出现；
-// 父模块给了 builder（电影院）：自己在页面里摆子模块（如顶部分段），子模块是页面里的一段、没有自己的路由，不登记服务、资源与快捷入口。
+// 父模块给了 builder：自己在页面里摆子模块（如顶部分段），子模块是页面里的一段、没有自己的路由，不登记服务、资源与快捷入口。
 class ToolboxModule {
   const ToolboxModule({
     required this.id,
@@ -84,7 +83,7 @@ Iterable<ToolboxModule> toolboxTree(Iterable<ToolboxModule> modules) sync* {
   }
 }
 
-// 有自己路由的模块：顶层工具，加上由框架列出子模块的父模块下面的子模块；自己摆子模块的父模块（电影院）的子模块不算。
+// 有自己路由的模块：顶层工具，加上由框架列出子模块的父模块下面的子模块；自己摆子模块的父模块的子模块不算。
 Iterable<ToolboxModule> toolboxRoutable(Iterable<ToolboxModule> modules) sync* {
   for (final module in modules) {
     yield module;
