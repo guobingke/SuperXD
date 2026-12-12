@@ -22,13 +22,11 @@ class MainActivity : FlutterActivity() {
     private var ambientLight: AmbientLight? = null
     private var resumeSurfaceGuard: ResumeSurfaceGuard? = null
 
-    // 系统启动图（Android 12 起由系统画，图标设成透明、只有底色，见 res/values-v31/styles.xml）在 Flutter 画出第一帧时短淡出，迅速露出下面的开屏画作（lib/page/painting_splash.dart）。
+    // 首帧就绪后直接移除系统启动窗口，不再叠加淡出动画。
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            splashScreen.setOnExitAnimationListener { view ->
-                view.animate().alpha(0f).setDuration(100L).withEndAction { view.remove() }.start()
-            }
+            splashScreen.setOnExitAnimationListener { view -> view.remove() }
         }
     }
 

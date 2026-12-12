@@ -245,6 +245,11 @@ void main() {
     await tester.pump(PaintingSplash.longest);
   });
 
+  test('Android 12 及以上的启动窗口在首帧直接移除，不额外播放淡出', () {
+    final activity = File('android/app/src/main/kotlin/com/superxd/superxd/MainActivity.kt').readAsStringSync();
+    expect(activity, contains('splashScreen.setOnExitAnimationListener { view -> view.remove() }'));
+  });
+
   test('系统启动图（Android 12 起）不画应用图标，浅深色两份启动主题都是透明图标、只剩底色', () {
     for (final folder in ['values-v31', 'values-night-v31']) {
       expect(File('android/app/src/main/res/$folder/styles.xml').readAsStringSync(), contains('<item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>'), reason: folder);

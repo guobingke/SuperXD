@@ -55,7 +55,7 @@
 
 **为什么安装失败？**
 
-Android 要求 Android 11 及以上、arm64-v8a 设备。覆盖更新还要求包名和签名一致；请勿为解决签名冲突直接卸载，以免丢失本机数据。iOS 未签名包不能直接安装，需要自行签名，包括小组件扩展。是否有可下载版本，请查看[建桥版发布页](https://github.com/guobingke/SuperXD/releases)。
+Android 要求 Android 11 及以上、arm64-v8a 设备。覆盖更新还要求包名和签名一致；请勿为解决签名冲突直接卸载，以免丢失本机数据。本版只提供 Android 安装包。是否有可下载版本，请查看[建桥版发布页](https://github.com/guobingke/SuperXD/releases)。
 
 **如何反馈？**
 

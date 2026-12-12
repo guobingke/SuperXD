@@ -160,7 +160,7 @@ void main() {
     expect(find.text('已就绪应用'), findsOneWidget);
   });
 
-  testWidgets('F01b: DirectBootstrap 不显示开屏画作，启动失败可重试进入主应用', (tester) async {
+  testWidgets('F01b: DirectBootstrap 启动时只有静态底色，失败可重试进入主应用', (tester) async {
     final firstAttempt = Completer<Widget>();
     var calls = 0;
 
@@ -174,7 +174,16 @@ void main() {
     );
     await tester.pump();
     expect(find.byType(PaintingSplash), findsNothing);
-    expect(find.byType(CampusLoading), findsOneWidget);
+    expect(find.byType(CampusLoading), findsNothing);
+    expect(find.text('正在准备'), findsNothing);
+    expect(find.byType(MaterialApp), findsNothing);
+    expect(tester.widget<ColoredBox>(find.byType(ColoredBox)).color, CampusPalette.values.first.backgroundTop);
+    expect(tester.binding.transientCallbackCount, 0, reason: '主应用未就绪时不播放启动动画');
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    await tester.pump();
+    expect(tester.widget<ColoredBox>(find.byType(ColoredBox)).color, CampusPalette.darkValues.first.backgroundTop);
+    expect(tester.binding.transientCallbackCount, 0);
 
     firstAttempt.completeError(StateError('db open failed'));
     await tester.pump();

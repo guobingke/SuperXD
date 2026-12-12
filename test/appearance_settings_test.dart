@@ -218,8 +218,13 @@ void main() {
     settings = await DisplaySettings.open(databasePath: path, wallpaperDirectory: wallpapers);
     expect([settings.wallpaperFile, settings.wallpaperTone], [null, null]);
     await settings.close();
-    final rows = await (await openDatabase(path)).query('display_settings');
-    expect([rows.single['wallpaper_file'], rows.single['wallpaper_tone'], rows.single['palette_id']], [null, null, 'oat']);
+    final reopened = await openDatabase(path);
+    try {
+      final rows = await reopened.query('display_settings');
+      expect([rows.single['wallpaper_file'], rows.single['wallpaper_tone'], rows.single['palette_id']], [null, null, 'oat']);
+    } finally {
+      await reopened.close();
+    }
     await directory.delete(recursive: true);
   });
   test('设备设置v5迁移：壁纸模糊与淡化三档换算为连续量，观感不变', () async {

@@ -56,6 +56,7 @@ import 'package:superxd/theme/campus_glass_tier.dart';
 import 'package:superxd/theme/campus_icons.dart';
 import 'package:superxd/theme/campus_loading.dart';
 import 'package:superxd/theme/campus_motion.dart';
+import 'package:superxd/theme/campus_palette.dart';
 import 'package:superxd/theme/campus_theme.dart';
 import 'package:superxd/theme/glass_panel.dart';
 import 'package:superxd/theme/native_glass.dart';
@@ -454,23 +455,16 @@ class _DirectBootstrapState extends State<DirectBootstrap> {
 
   @override
   Widget build(BuildContext context) => switch (_phase) {
-    BootstrapPhase.ready when _app != null => _app!,
     BootstrapPhase.failed => _BootstrapRecoveryApp(onRetry: () {
       setState(() => _phase = BootstrapPhase.initializing);
       _load();
     }),
-    _ => const _BootstrapLoadingApp(),
+    // 初始化期间沿用系统启动窗口的底色，不额外构建一套 MaterialApp 或播放转场。
+    BootstrapPhase.initializing => ColoredBox(
+      color: CampusPalette.byId(DisplaySettings.defaultPaletteId, brightness: MediaQuery.platformBrightnessOf(context)).backgroundTop,
+    ),
+    BootstrapPhase.ready => _app!,
   };
-}
-
-class _BootstrapLoadingApp extends StatelessWidget {
-  const _BootstrapLoadingApp();
-
-  @override
-  Widget build(BuildContext context) => MaterialApp(
-    theme: campusTheme(),
-    home: const Scaffold(body: Center(child: CampusLoading(label: '正在准备'))),
-  );
 }
 
 class _BootstrapRecoveryApp extends StatelessWidget {

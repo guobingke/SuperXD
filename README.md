@@ -18,25 +18,21 @@
 
 是否有可下载的安装包，以本仓库的 [Releases](https://github.com/guobingke/SuperXD/releases) 为准。工作流产物和草稿不代表已经发布。
 
-- **Android 11 及以上**：建桥版提供 arm64-v8a 正式 APK， 沿用建桥版原有正式签名。覆盖更新要求包名、签名一致，不能假定可覆盖原项目或其他人自行签名的安装包。
-- **iOS 16 及以上**：`*-ios-unsigned.ipa` 是未签名真机包，不能直接安装。安装和更新都需要自行签名，签名时还要处理小组件扩展。
+建桥版只发布 **Android 11 及以上（arm64-v8a）** 的正式签名 APK。覆盖更新要求包名、签名一致，不能直接覆盖调试版。
 
-## 维护者：从同一提交构建双端
+## 维护者：构建 Android 安装包
 
-以下用 `1.0.0-gench.2`、构建号 `54` 举例。实际出包时请两端一起替换，构建号应高于上一版。
-
-1. **先固定提交。** 确认本地工作区干净、与建桥版远端 `main` 指向同一提交。先为该提交创建并推送轻量标签 `v1.0.0-gench.2`，再开始双端构建。不要移动已有发布标签。
+1. **固定版本和提交。** 在 pubspec.yaml 更新版本号，构建号应高于上一版。确认工作区干净，发布标签应指向所用提交，不移动已有标签。
 2. **本地构建 Android。** 使用 Flutter 3.47.2、JDK 17 和 Android SDK。将环境变量 `ORG_GRADLE_PROJECT_superxdSigningProperties` 指向仓库外已有的正式签名配置文件，密钥和配置都不要提交。执行：
 
    ```sh
    flutter pub get --enforce-lockfile
-   flutter build apk --release --no-pub --flavor production --split-per-abi --target-platform android-arm64 --build-name=1.0.0-gench.2 --build-number=54
+   flutter build apk --release --no-pub --flavor production --split-per-abi --target-platform android-arm64
    ```
 
    在 `build/app/outputs/flutter-apk/` 找到 APK，用 `apksigner verify --print-certs <APK路径>` 核对签名证书与建桥版上一版一致。
 
-3. **手动构建 iOS。** 在 Actions 选择[建桥版 iOS 未签名包](.github/workflows/gench-ios.yml)，从 **main** 运行，填 `version=1.0.0-gench.2`（不带 `v`）和 `build_number=54`。工作流检查标签是否指向本次运行的提交，生成未签名 IPA 和 SHA-256 校验文件，只向对应的 Release 草稿添加附件，不自动发布或覆盖已有文件。iOS 包内短版本号为 `1.0.0`，完整版本见文件名。
-4. **核对草稿。** 将同一提交的正式 APK 和校验文件加入同一草稿，复核版本、签名、校验值与下方素材授权，再由维护者决定是否发布。
+3. **核对草稿。** 只附上同一提交的正式 APK 和 SHA-256 校验文件，复核版本、签名、校验值和素材授权后再发布。
 
 ## 版权与许可
 
